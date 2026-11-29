@@ -68,7 +68,10 @@ export interface PatchProposal {
 
 export interface ReviewFinding {
   path: string;
+  /** First line of the issue. */
   line: number;
+  /** Last line of a multi-line issue (see resolveEndLine). */
+  endLine?: number;
   severity: Severity;
   message: string;
 }
@@ -267,16 +270,17 @@ export interface PullRequestRef {
 
 export interface ReviewCommentInput {
   path: string;
-  line: number;
+  line: number; // first line
+  endLine?: number; // last line of a multi-line comment
   side: "RIGHT";
   body: string;
 }
-
 export interface PullRequestReviewInput {
   /** COMMIT is the only allowed event: the agent never APPROVEs/REQUEST_CHANGES. */
   event: "COMMENT";
   body: string;
   comments: ReviewCommentInput[];
+  headSha?: string; // head SHA the diff was built from; comments are pinned to it
 }
 
 export interface CreatePullRequestInput {

@@ -16,9 +16,10 @@
 import { Ajv } from "ajv";
 import { REVIEW_RESULT_SCHEMA } from "./schemas.js";
 import { estimateTokens, findingFingerprint, sha256, truncate } from "./fingerprint.js";
-import { parseUnifiedDiff, hunkRightLines } from "./diff.js";
+import { parseUnifiedDiff, hunkRightLines, resolveEndLine } from "./diff.js";
 import { redactSecrets, patternToRegex } from "./glob.js";
 import { sanitizeMarkdown } from "./text.js";
+import { MARKER, renderReviewBody, withCoverage, fitLines } from "./review-body.js";
 import type { AgentManifest } from "./manifest.js";
 import type {
   AuditStore,
@@ -29,7 +30,7 @@ import type {
   AgentAuditEvent,
 } from "./types.js";
 
-export const MARKER = "<!-- nemesis-ci-agent:v1 -->";
+export { MARKER };
 export const PROMPT_VERSION = "review-1";
 
 const ajv = new Ajv({ allErrors: true });
@@ -169,7 +170,7 @@ export async function runReview(
   // Anchors: allowed (path, line) positions for inline comments.
   const anchors = buildAnchors(diff);
 
-  const findings: { path: string; line: number; severity: string; message: string }[] = [];
+  const findings: { path: string; line: number; endLine?: number; severity: string; message: string }[] = [];
   const system = buildSystemPrompt();
 
   for (const chunk of chunks) {
@@ -215,11 +216,20 @@ export async function runReview(
       detail: { chunk: chunk.path, findings: result.findings.length },
     });
 
-    // Post-filter: keep only findings anchored in the diff's right side.
+    // Post-filter: keep only findings anchored in the diff's right side. A range is kept
+    // only when every line in it is anchored. Otherwise the finding is reported at its
+    // first line.
     for (const f of result.findings) {
       const fileAnchors = anchors.get(f.path);
       if (!fileAnchors || !fileAnchors.has(f.line)) continue;
-      findings.push({ path: f.path, line: f.line, severity: f.severity, message: f.message });
+      const endLine = resolveEndLine(fileAnchors, f.line, f.endLine);
+      findings.push({
+        path: f.path,
+        line: f.line,
+        ...(endLine !== undefined ? { endLine } : {}),
+        severity: f.severity,
+        message: f.message,
+      });
     }
   }
 
@@ -253,23 +263,46 @@ export async function runReview(
     return { posted: false, findings: 0, skipped: skipped.length };
   }
 
-  const reviewBody = renderReviewBody(fresh, chunks.length, skipped);
+  const reviewBody = renderReviewBody(fresh, chunks.length, skipped, { inline: true });
   const comments = fresh.map((f) => ({
     path: f.path,
     line: f.line,
+    ...(f.endLine !== undefined ? { endLine: f.endLine } : {}),
     side: "RIGHT" as const,
     body: `**${f.severity}** — ${sanitizeMarkdown(f.message)}`,
   }));
 
-  await host.postReview(pr.number, {
-    event: "COMMENT",
-    body: reviewBody,
-    comments,
-  });
+  let degradedReason: string | undefined;
+  try {
+    await host.postReview(pr.number, {
+      event: "COMMENT",
+      body: reviewBody,
+      comments,
+      headSha: pr.headSha,
+    });
+  } catch (err) {
+    // The host rejected the inline comments. GitHub returns 422 when any one comment
+    // cannot be placed on the diff. Re-post the same findings as a body-only review, so
+    // they are not lost. If this retry also fails, the error propagates (fail-closed).
+    degradedReason = truncate(String(err), 200);
+    await host.postReview(pr.number, {
+      event: "COMMENT",
+      body: renderReviewBody(fresh, chunks.length, skipped, { inline: false }),
+      comments: [],
+      headSha: pr.headSha,
+    });
+  }
 
   await auditAppend(audit, repo, mode, task, "action-applied", {
+    // The audit outcome stays "success". A body-only fallback is recorded in detail.inline.
     outcome: "success",
-    detail: { review: "posted", findings: fresh.length, chunks: chunks.length },
+    detail: {
+      review: "posted",
+      inline: degradedReason === undefined,
+      findings: fresh.length,
+      chunks: chunks.length,
+      ...(degradedReason !== undefined ? { reason: degradedReason } : {}),
+    },
   });
 
   await updateLedgerComment(host, pr, {
@@ -332,61 +365,6 @@ function buildUserPrompt(pr: PullRequestRef, chunk: ReviewChunk, index: number, 
 
 // GitHub rejects comments over 65536 chars; per-section budgets keep the
 // total comfortably below the limit (ported from upstream hardening).
-const FINDINGS_BUDGET = 40_000;
-const SKIPPED_BUDGET = 10_000;
-const SUMMARY_BUDGET = 10_000;
-
-function renderReviewBody(
-  fresh: { severity: string; message: string }[],
-  chunks: number,
-  skippedList: string[],
-): string {
-  const findingsLines = fresh.map((f) => `- **${f.severity}** ${sanitizeMarkdown(f.message)}`);
-  const kept = fitLines(findingsLines, FINDINGS_BUDGET);
-  const coverage = renderCoverage(skippedList);
-  const header = `Reviewed ${chunks} diff chunk(s); ${fresh.length} finding(s).`;
-  return [
-    "### nemesis ci-agent — review",
-    "",
-    header,
-    "",
-    `${fresh.length} finding(s):`,
-    "",
-    ...kept,
-    "",
-    coverage,
-    "",
-    "Deterministic checks (typecheck/lint/tests) remain authoritative; this review is advisory only.",
-    MARKER,
-  ]
-    .filter((s) => s !== "")
-    .join("\n");
-}
-
-function withCoverage(summary: string, skippedList: string[]): string {
-  const coverage = renderCoverage(skippedList);
-  return coverage ? `${summary}\n\n${coverage}` : summary;
-}
-
-/** "Not reviewed" section so a quiet review never reads as full coverage. */
-function renderCoverage(skippedList: string[]): string {
-  if (skippedList.length === 0) return "";
-  return ["**Not reviewed:**", ...fitLines(skippedList.map((s) => `- ${sanitizeMarkdown(s)}`), SKIPPED_BUDGET)].join("\n");
-}
-
-/** Keep lines until the budget is exhausted; note how many were omitted. */
-export function fitLines(lines: string[], budget: number): string[] {
-  const kept: string[] = [];
-  let used = 0;
-  for (const line of lines) {
-    if (used + line.length + 1 > budget) break;
-    kept.push(line);
-    used += line.length + 1;
-  }
-  const omitted = lines.length - kept.length;
-  return omitted > 0 ? [...kept, `- … ${omitted} more omitted (comment size limit)`] : kept;
-}
-
 // ---------------------------------------------------------------------------
 // Marker-comment ledger
 // ---------------------------------------------------------------------------
