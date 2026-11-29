@@ -56,6 +56,9 @@ jobs:
       - name: Resolve dependencies (creates package-lock.json on first run)
         if: steps.guard.outputs.ready == 'true'
         run: npm install --no-audit --no-fund
+      - name: Build workspace packages
+        if: steps.guard.outputs.ready == 'true'
+        run: npm run build
       - name: Bundle the action entrypoint
         if: steps.guard.outputs.ready == 'true'
         run: npm run bundle:action
