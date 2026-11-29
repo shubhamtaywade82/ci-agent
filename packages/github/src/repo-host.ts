@@ -247,21 +247,24 @@ export class GitHubRepoHost implements RepoHost {
       throw new Error(`github adapter refuses review event ${review.event} — COMMENT only`);
     }
     if (review.comments.length > 0) {
-      // Inline comments need commit_id; use the PR head.
-      const pull = await this.getPullRequest(pr);
+      // Pin to the head the diff was built from, so a push mid-run cannot move comments.
+      const headSha = review.headSha ?? (await this.getPullRequest(pr)).headSha;
       await this.octokit.rest.pulls.createReview({
         owner: this.owner,
         repo: this.repo,
         pull_number: pr,
         event: "COMMENT",
         body: review.body,
-        commit_id: pull.headSha,
-        comments: review.comments.map((c) => ({
-          path: c.path,
-          line: c.line,
-          side: c.side,
-          body: c.body,
-        })),
+        commit_id: headSha,
+        // A range maps `line` to start_line and `endLine` to `line`, both on the right side.
+        comments: review.comments.map((c) =>
+          c.endLine === undefined
+            ? { path: c.path, line: c.line, side: c.side, body: c.body }
+            : {
+                path: c.path, start_line: c.line, start_side: "RIGHT" as const,
+                line: c.endLine, side: c.side, body: c.body,
+              },
+        ),
       });
     } else {
       await this.octokit.rest.pulls.createReview({

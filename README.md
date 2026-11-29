@@ -29,8 +29,13 @@ Many repo policy manifests. Many toolchain adapters. Zero repo-specific agent lo
 - **PR review:** reads changed-file patches through the GitHub API, filters
   protected paths, chunks context, validates structured findings, checks reported
   files and added lines, deduplicates via a marker-comment ledger, and posts one
-  COMMENT review. Fork and draft PRs are excluded; a dispatched expected head SHA
-  is verified before the diff is sent to the model.
+  COMMENT review. Each finding is an inline comment on its line. An issue that
+  spans consecutive added lines is a multi-line comment, and a range that includes
+  an unchanged line falls back to its first line. The review is pinned to the head
+  SHA the diff was built from. If GitHub rejects the inline comments, the same
+  findings are posted in the review body and the run is audited as `inline: false`.
+  Fork and draft PRs are excluded; a dispatched expected head SHA is verified
+  before the diff is sent to the model.
 - **Autofix:** reacts to failed workflow runs, requires a same-repository PR,
   unchanged head SHA, explicit opt-in label and bounded attempt count; creates a
   high-confidence/low-risk patch as a **stacked draft PR against the contributor

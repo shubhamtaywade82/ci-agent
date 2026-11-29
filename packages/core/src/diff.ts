@@ -154,3 +154,25 @@ export function hunkLeftLines(hunk: DiffHunk): Map<number, string> {
   }
   return map;
 }
+
+/** Longest range posted as one comment (inclusive line count). Longer issues use their first line. */
+export const MAX_RANGE_LINES = 50;
+
+/**
+ * Keeps a finding's range only when every line from `line` to `endLine` is a right-side
+ * anchor and the range is at most MAX_RANGE_LINES long. Otherwise returns undefined, and
+ * the finding is reported at `line` alone.
+ */
+export function resolveEndLine(
+  anchors: ReadonlySet<number>,
+  line: number,
+  endLine: number | undefined,
+): number | undefined {
+  if (endLine === undefined || endLine <= line || endLine - line >= MAX_RANGE_LINES) {
+    return undefined;
+  }
+  for (let current = line; current <= endLine; current++) {
+    if (!anchors.has(current)) return undefined;
+  }
+  return endLine;
+}

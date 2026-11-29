@@ -20,6 +20,7 @@ export const REVIEW_RESULT_SCHEMA = {
         properties: {
           path: { type: "string", minLength: 1, maxLength: 512 },
           line: { type: "integer", minimum: 1 },
+          endLine: { type: "integer", minimum: 1 },
           severity: { enum: ["blocker", "major", "minor", "nit", "info"] },
           message: { type: "string", minLength: 1, maxLength: 2000 },
         },
