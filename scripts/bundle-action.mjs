@@ -15,7 +15,7 @@ const result = await build({
   bundle: true,
   format: "esm",
   platform: "node",
-  target: "node20",
+  target: "node24",
   outfile: "action/dist/index.js",
   sourcemap: false,
   minify: true,
