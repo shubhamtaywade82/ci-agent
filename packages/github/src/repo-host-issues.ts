@@ -130,7 +130,10 @@ export class GitHubIssueHost {
         per_page: 100,
         page,
       });
-      for (const pull of data) heads.push(pull.head.ref);
+      // Only this repository's branches count: a fork PR may use any branch name, and must not block a repair.
+      for (const pull of data) {
+        if (pull.head.repo?.full_name === `${this.owner}/${this.repo}`) heads.push(pull.head.ref);
+      }
       if (data.length < 100) break;
     }
     return heads;
@@ -208,6 +211,20 @@ export class GitHubIssueHost {
       });
     }
     return runs;
+  }
+
+  /**
+   * True when the token authenticates as a person. Attempt markers are then user-authored, the attempt cap could
+   * never engage, and a repair would retry the same issue forever. An installation token (GitHub App or
+   * GITHUB_TOKEN) cannot call /user, which is the expected case.
+   */
+  async tokenIsUser(): Promise<boolean> {
+    try {
+      const { data } = await this.octokit.rest.users.getAuthenticated();
+      return data.type === "User";
+    } catch {
+      return false;
+    }
   }
 
   async listReviewBodies(pr: number): Promise<string[]> {

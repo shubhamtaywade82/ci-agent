@@ -274,3 +274,24 @@ describe("run — reported-issue repair mode", () => {
     expect(r.outcome).toBe("skipped");
   });
 });
+
+describe("run — a personal token cannot run the repair", () => {
+  it("refuses the repair as a configuration error, before any issue is touched", async () => {
+    const configPath = await writeManifest(MANIFEST);
+    const host = { ...reviewHost({ created: [] }), tokenIsUser: async () => true };
+    const r = await run({
+      env: { GITHUB_EVENT_NAME: "schedule", GITHUB_REPOSITORY: "acme/widget", GH_TOKEN: "t", CI_AGENT_MODE: "issue-repair" },
+      configPath,
+      overrides: {
+        llm: { async structured() { throw new Error("must not be reached"); } },
+        host: host as RepoHost,
+        ci,
+        audit: new InMemoryAuditStore(),
+        payload: JSON.stringify({ repository: { default_branch: "main", full_name: "acme/widget" } }),
+      },
+      stdout: () => {},
+    });
+    expect(r.exitCode).toBe(2);
+    expect(r.reason).toBe("personal token");
+  });
+});

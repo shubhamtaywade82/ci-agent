@@ -200,6 +200,11 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
     }
 
     if (task.mode === "issue-repair") {
+      // Attempt markers are counted only when a bot wrote them. A personal token would make the cap silently disappear.
+      if (host.tokenIsUser && (await host.tokenIsUser())) {
+        say("::error::issue repair needs a GitHub App or GITHUB_TOKEN; a personal token would disable the attempt cap");
+        return { exitCode: 2, mode: "issue-repair", outcome: "config-error", reason: "personal token" };
+      }
       const only = (runEnv.ISSUE_NUMBER ?? "").trim();
       if (only !== "" && !/^\d+$/.test(only)) {
         say("::error::ISSUE_NUMBER must be a number when given.");

@@ -358,3 +358,35 @@ describe("reported-issue repair: attempts", () => {
     expect(llm.calls[0]?.system).toContain("UNTRUSTED");
   });
 });
+
+describe("reported-issue repair: model text and closing keywords", () => {
+  it("separates the # from a closing keyword's issue reference, and leaves plain references alone", async () => {
+    const { neutraliseClosingKeywords } = await import("../src/index.js");
+    expect(neutraliseClosingKeywords("Fixes #12 and closes: #7")).not.toMatch(/(fixes|closes)\s*:?\s*#\d/i);
+    expect(neutraliseClosingKeywords("See #12 for context")).toBe("See #12 for context");
+    expect(neutraliseClosingKeywords("Resolved #3")).toMatch(/Resolved #​3/);
+  });
+
+  it("a closing keyword in the model's proposal never reaches the commit message or the PR body", async () => {
+    const host = new RefHost();
+    host.defaultBranch = "main";
+    host.branchHeads.set("main", "head-1");
+    host.refFiles.set("main:src/a.ts", "const b = 2;\n");
+    host.refFiles.set("head-1:src/a.ts", "const b = 2;\n");
+    host.issueList.push(issue({ number: 20, body: "Fix src/a.ts." }));
+    const llm = new FakeLlm();
+    llm.queue.push({
+      title: "Fixes #12 in parser",
+      body: "This also closes #99.",
+      edits: [{ path: "src/a.ts", explanation: "b", oldString: "const b = 2;", newString: "const b = 3;" }],
+    });
+    const out = await runIssueRepair({ repo: "acme/w", runId: "r1" }, { host, llm, audit: new InMemoryAudit(), manifest: manifest() });
+    expect(out.outcome).toBe("pr");
+    const message = host.commitLog[0]?.message ?? "";
+    expect(message).toContain("Fixes #20"); // our own closing reference, the one the PR is for
+    expect(message).not.toMatch(/Fixes #12/);
+    expect(message).not.toMatch(/closes #99/i);
+    const prBody = [...host.prs.values()].at(-1)?.body ?? "";
+    expect(prBody).not.toMatch(/closes #99/i);
+  });
+});

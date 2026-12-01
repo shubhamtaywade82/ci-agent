@@ -20,7 +20,7 @@
 
 import { Ajv } from "ajv";
 import { ISSUE_REPAIR_SCHEMA } from "./schemas.js";
-import { REPAIR_BRANCH_PREFIX, attemptMarker, countAttempts, eligibility, fixBranchFor, hasOpenFixPr, pathsMentionedIn, rankIssues, type AttemptOutcome } from "./issue-repair-rules.js";
+import { REPAIR_BRANCH_PREFIX, attemptMarker, countAttempts, eligibility, fixBranchFor, hasOpenFixPr, neutraliseClosingKeywords, pathsMentionedIn, rankIssues, type AttemptOutcome } from "./issue-repair-rules.js";
 import { sha256, truncate } from "./fingerprint.js";
 import { redactSecrets } from "./glob.js";
 import { normalizeRepoPath } from "./policy.js";
@@ -168,7 +168,8 @@ async function attemptRepair(
     await event("llm-reject", { outcome: "failed", detail: { errors: ajv.errorsText(validateProposal.errors), attempt } });
     throw new Error("fail-closed: proposal failed schema validation");
   }
-  const proposal = raw as IssueRepairProposal;
+  // Model text is untrusted: a closing keyword in it must not close an unrelated issue on merge.
+  const proposal = neutraliseClosingProposal(raw as IssueRepairProposal);
   await event("llm-response", { promptVersion: REPAIR_PROMPT_VERSION, outputHash: sha256(JSON.stringify(proposal)), detail: { edits: proposal.edits.length, attempt } });
 
   // Verified at the head the commit will sit on, not against the snapshot the model saw.
@@ -260,4 +261,8 @@ function buildUserPrompt(issue: IssueSummary, candidates: readonly CandidateFile
     `Files as they are on ${defaultBranch} (the only files you may edit):`,
     files,
   ].join("\n");
+}
+
+function neutraliseClosingProposal(p: IssueRepairProposal): IssueRepairProposal {
+  return { ...p, title: neutraliseClosingKeywords(p.title), body: neutraliseClosingKeywords(p.body) };
 }

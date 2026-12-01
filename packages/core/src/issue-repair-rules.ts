@@ -105,3 +105,14 @@ export function pathsMentionedIn(text: string, max: number): string[] {
   }
   return out;
 }
+
+const CLOSING_REFERENCE = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?)(\s*:?\s*)#(\d+)/gi;
+
+/**
+ * Model text is written into commits and PR bodies. A closing keyword before an issue reference ("Fixes #12")
+ * would close that unrelated issue when a person merges the PR, so the '#' is separated from the number. The
+ * reference stays readable; GitHub no longer parses it as a closing keyword.
+ */
+export function neutraliseClosingKeywords(text: string): string {
+  return text.replace(CLOSING_REFERENCE, (_m, verb: string, _e: string | undefined, sep: string, n: string) => `${verb}${sep}#\u200b${n}`);
+}

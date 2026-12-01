@@ -124,8 +124,10 @@ export interface RepoHost {
   listIssueComments(issue: number): Promise<IssueCommentSummary[]>;
   createIssueComment(issue: number, body: string): Promise<number>;
   updateIssueComment(commentId: number, body: string): Promise<void>;
-  /** Head branch names of every open pull request, for duplicate-fix checks. */
+  /** Head branch names of every open pull request in this repository (not forks), for duplicate-fix checks. */
   listOpenPullRequestHeads(): Promise<string[]>;
+  /** True when the token authenticates as a person, which would make attempt markers user-authored. */
+  tokenIsUser?(): Promise<boolean>;
 
   // -- git data (reported-issue repair commits on the default branch) -------
   getDefaultBranch(): Promise<string>;

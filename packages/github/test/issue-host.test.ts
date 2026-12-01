@@ -149,3 +149,37 @@ describe("GitHubRepoHost issue and gate methods", () => {
     expect(await host.listReviewBodies(7)).toEqual(["bot review"]);
   });
 });
+
+describe("GitHubRepoHost: branches of other repositories and the token's identity", () => {
+  it("counts only this repository's open branches, so a fork PR cannot block a repair", async () => {
+    const host = hostWith((route) =>
+      route === "pulls.list"
+        ? [
+            { head: { ref: "ai-autofix/issue-7-x", repo: { full_name: "acme/widget" } } },
+            { head: { ref: "ai-autofix/issue-7-y", repo: { full_name: "mallory/widget" } } },
+            { head: { ref: "feat/z", repo: null } },
+          ]
+        : [],
+    );
+    expect(await host.listOpenPullRequestHeads()).toEqual(["ai-autofix/issue-7-x"]);
+  });
+
+  it("reports a personal token, and does not report an installation token that cannot read /user", async () => {
+    const person = hostWith((route) => (route === "users.getAuthenticated" ? { type: "User" } : {}));
+    expect(await person.tokenIsUser()).toBe(true);
+    const failing = new GitHubRepoHost({
+      owner: "acme",
+      repo: "widget",
+      octokit: {
+        rest: {
+          users: {
+            getAuthenticated: async () => {
+              throw Object.assign(new Error("Resource not accessible by integration"), { status: 403 });
+            },
+          },
+        },
+      } as unknown as Octokit,
+    });
+    expect(await failing.tokenIsUser()).toBe(false);
+  });
+});
