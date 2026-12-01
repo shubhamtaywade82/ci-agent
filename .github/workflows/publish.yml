@@ -148,3 +148,42 @@ jobs:
             fi
             npm publish "./$file" --access public --provenance --tag "$NPM_DIST_TAG" --ignore-scripts
           done 3< ORDER
+
+  # Fallback distribution: the same verified tarballs, attached to each package's GitHub release, so a consumer
+  # can install them when npm is unavailable. It runs beside the npm job, not after it, so a failed npm publish
+  # still leaves the release assets. It holds no OIDC token and checks out and installs nothing.
+  attach-release-assets:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified tarballs
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-release-packages
+          path: release-artifacts
+
+      - name: Verify checksums
+        working-directory: release-artifacts
+        run: sha256sum --check SHA256SUMS
+
+      - name: Attach tarballs and checksums to each package release
+        working-directory: release-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Tag per package: @nemesis-oss/ci-agent-core@0.2.0 -> ci-agent-core-v0.2.0; the CLI is ci-agent-v<version>.
+          # ORDER is read on fd 3, so no command inside the loop can consume its lines.
+          while read -r file name version <&3; do
+            [ -n "$file" ] || continue
+            tag="${name#@nemesis-oss/}-v${version}"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              echo "::warning::no release $tag; $file is not attached (the npm path is unaffected)"
+              continue
+            fi
+            gh release upload "$tag" "./$file" "./SHA256SUMS" --clobber
+          done 3< ORDER
