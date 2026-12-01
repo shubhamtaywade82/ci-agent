@@ -13,7 +13,7 @@ function setup() {
 
 const GOOD = {
   findings: [
-    { path: "src/math.ts", line: 2, severity: "major", message: "return value changed silently" },
+    { path: "src/math.ts", line: 2, severity: "major", kind: "advice", message: "return value changed silently" },
   ],
   summary: "one finding",
 };
@@ -39,9 +39,9 @@ describe("runReview", () => {
     const { host, audit, llm } = setup();
     llm.queue.push({
       findings: [
-        { path: "src/math.ts", line: 2, severity: "minor", message: "in diff" },
-        { path: "src/math.ts", line: 99, severity: "major", message: "out of diff" },
-        { path: "other/file.ts", line: 1, severity: "info", message: "wrong file" },
+        { path: "src/math.ts", line: 2, severity: "minor", kind: "advice", message: "in diff" },
+        { path: "src/math.ts", line: 99, severity: "major", kind: "advice", message: "out of diff" },
+        { path: "other/file.ts", line: 1, severity: "info", kind: "advice", message: "wrong file" },
       ],
       summary: "mixed",
     });
@@ -185,7 +185,7 @@ describe("sanitization of posted review bodies (ported hardening)", () => {
     const llm = new FakeLlm();
     llm.queue.push({
       findings: [
-        { path: "src/a.ts", line: 2, severity: "major", message: "pings @owner and <script>alert(1)</script>" },
+        { path: "src/a.ts", line: 2, severity: "major", kind: "advice", message: "pings @owner and <script>alert(1)</script>" },
       ],
       summary: "injected <b>markup</b> @someone",
     });

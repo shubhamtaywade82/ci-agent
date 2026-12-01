@@ -41,7 +41,7 @@ describe("multi-line findings", () => {
     const { host, audit, llm } = setup();
     llm.queue.push({
       findings: [
-        { path: "src/math.ts", line: 4, endLine: 5, severity: "major", message: "range over the added block" },
+        { path: "src/math.ts", line: 4, endLine: 5, severity: "major", kind: "advice", message: "range over the added block" },
       ],
       summary: "one range",
     });
@@ -59,7 +59,7 @@ describe("multi-line findings", () => {
   it("falls back to the first line when the range spans an unchanged line", async () => {
     const { host, audit, llm } = setup();
     llm.queue.push({
-      findings: [{ path: "src/math.ts", line: 2, endLine: 5, severity: "major", message: "range spans line 3" }],
+      findings: [{ path: "src/math.ts", line: 2, endLine: 5, severity: "major", kind: "advice", message: "range spans line 3" }],
       summary: "range over context",
     });
     llm.queue.push({ findings: [], summary: "clean" });
@@ -73,7 +73,7 @@ describe("multi-line findings", () => {
   it("drops the range and keeps the first line when part of the range leaves the diff", async () => {
     const { host, audit, llm } = setup();
     llm.queue.push({
-      findings: [{ path: "src/math.ts", line: 2, endLine: 9, severity: "major", message: "range leaves the diff" }],
+      findings: [{ path: "src/math.ts", line: 2, endLine: 9, severity: "major", kind: "advice", message: "range leaves the diff" }],
       summary: "bad range",
     });
     llm.queue.push({ findings: [], summary: "clean" });
@@ -111,7 +111,7 @@ describe("body-only fallback", () => {
     const host = new InlineRejectingHost(false);
     const { audit, llm } = setup(host);
     llm.queue.push({
-      findings: [{ path: "src/math.ts", line: 2, severity: "major", message: "return value changed silently" }],
+      findings: [{ path: "src/math.ts", line: 2, severity: "major", kind: "advice", message: "return value changed silently" }],
       summary: "one finding",
     });
     llm.queue.push({ findings: [], summary: "clean" });
@@ -137,7 +137,7 @@ describe("body-only fallback", () => {
     const host = new InlineRejectingHost(true);
     const { audit, llm } = setup(host);
     llm.queue.push({
-      findings: [{ path: "src/math.ts", line: 2, severity: "major", message: "return value changed silently" }],
+      findings: [{ path: "src/math.ts", line: 2, severity: "major", kind: "advice", message: "return value changed silently" }],
       summary: "one finding",
     });
     llm.queue.push({ findings: [], summary: "clean" });

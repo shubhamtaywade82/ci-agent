@@ -29,10 +29,19 @@ import {
   runReview,
   runFix,
   runScan,
+  runIssueRepair,
+  openFindingIssues,
+  parseReviewRequest,
+  evaluateReviewGate,
+  waitForChecks,
+  parseLedger,
+  MARKER,
   DEFAULT_MANIFEST,
 } from "@nemesis-oss/ci-agent-core";
+import type { GateConfig } from "@nemesis-oss/ci-agent-core";
 import type { AgentManifest, LlmPort, RepoHost, CiProvider, AuditStore } from "@nemesis-oss/ci-agent-core";
 import { composeEvent, loadPayload, parseRepo, readGithubEnv } from "./env.js";
+import { runReviewTask } from "./review-task.js";
 
 /** Permission levels that may trigger the advisory pipeline by comment. */
 const WRITE_ROLES = new Set(["admin", "maintain", "write"]);
@@ -99,11 +108,14 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
   }
 
   // -- routing -------------------------------------------------------------
+  // CI_AGENT_MODE lets a scheduled workflow select a mode (for example issue-repair), since a schedule
+  // event carries no selection of its own.
+  const runEnv = opts.env ?? process.env;
   const routed = route({
     eventName: event.eventName,
     pr: event.pr,
     workflowRun: event.workflowRun,
-    selectedMode: event.selectedMode,
+    selectedMode: runEnv.CI_AGENT_MODE?.trim() || event.selectedMode,
     repo: event.repository,
     defaultBranch: event.defaultBranch,
   });
@@ -183,9 +195,28 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
         say("::notice::skip: PR head SHA changed since the trusted dispatch");
         return { exitCode: 0, mode: "review", outcome: "skipped", reason: "head SHA changed" };
       }
-      const r = await runReview(pr, { host, llm, audit, manifest });
-      say(`review: posted=${r.posted} findings=${r.findings} skipped=${r.skipped}`);
-      return { exitCode: 0, mode: "review", outcome: r.posted ? "reviewed" : "no-findings" };
+
+      return runReviewTask({ pr, repository: event.repository, env: runEnv, manifest, host, llm, audit, say });
+    }
+
+    if (task.mode === "issue-repair") {
+      const only = (runEnv.ISSUE_NUMBER ?? "").trim();
+      if (only !== "" && !/^\d+$/.test(only)) {
+        say("::error::ISSUE_NUMBER must be a number when given.");
+        return { exitCode: 2, mode: "issue-repair", outcome: "config-error", reason: "bad ISSUE_NUMBER" };
+      }
+      const r = await runIssueRepair(
+        {
+          repo: event.repository,
+          runId: runEnv.GITHUB_RUN_ID?.trim() || String(Date.now()),
+          ...(only !== "" ? { onlyIssue: Number(only) } : {}),
+        },
+        { host, llm, audit, manifest },
+      );
+      say(
+        `issue-repair: outcome=${r.outcome}${r.issue !== undefined ? ` issue=#${r.issue}` : ""}${r.prUrl ? ` pr=${r.prUrl}` : ""} reason=${r.reason}`,
+      );
+      return { exitCode: r.outcome === "error" ? 1 : 0, mode: "issue-repair", outcome: r.outcome, reason: r.reason };
     }
 
     if (task.mode === "fix" && task.runId !== undefined) {

@@ -7,7 +7,10 @@ import type {
   AgentManifest,
   AuditStore,
   AgentAuditEvent,
+  CheckRunSummary,
   CiProvider,
+  IssueCommentSummary,
+  IssueSummary,
   LlmPort,
   PullRequestRef,
   PullRequestReviewInput,
@@ -82,6 +85,8 @@ export const PR: PullRequestRef = {
   headSha: "abc123def456",
   headRepoFullName: "acme/widget",
   baseRefName: "main",
+  labels: [],
+  changedLines: 10,
 };
 
 export class FakeRepoHost implements RepoHost {
@@ -96,6 +101,62 @@ export class FakeRepoHost implements RepoHost {
   markerComments = new Map<number, { id: number; body: string }>();
   labels = new Map<number, string[]>();
   nextCommentId = 1;
+  /** Issues, open and closed, as the issue flows read them. */
+  issueList: IssueSummary[] = [];
+  issueComments = new Map<number, IssueCommentSummary[]>();
+  ensuredLabels: string[] = [];
+  openHeads: string[] = [];
+  defaultBranch = "main";
+  branchHeads = new Map<string, string>();
+  commitLog: { parentSha: string; files: Array<{ path: string; content: string }>; message: string; sha: string }[] = [];
+  checks = new Map<string, CheckRunSummary[]>();
+  reviewBodies: string[] = [];
+
+  async listIssues(opts: { state: "open" | "closed" | "all"; label?: string }): Promise<IssueSummary[]> {
+    return this.issueList.filter(
+      (i) => (opts.state === "all" || i.state === opts.state) && (opts.label === undefined || i.labels.includes(opts.label)),
+    );
+  }
+  async ensureLabel(name: string): Promise<void> {
+    if (!this.ensuredLabels.includes(name)) this.ensuredLabels.push(name);
+  }
+  async listIssueComments(issue: number): Promise<IssueCommentSummary[]> {
+    return this.issueComments.get(issue) ?? [];
+  }
+  async createIssueComment(issue: number, body: string): Promise<number> {
+    const id = this.nextCommentId++;
+    const list = this.issueComments.get(issue) ?? [];
+    // The agent is the only commenter in these tests, so its comments are bot-authored.
+    list.push({ id, body, fromBot: true });
+    this.issueComments.set(issue, list);
+    return id;
+  }
+  async updateIssueComment(commentId: number, body: string): Promise<void> {
+    for (const list of this.issueComments.values()) {
+      const c = list.find((x) => x.id === commentId);
+      if (c) c.body = body;
+    }
+  }
+  async listOpenPullRequestHeads(): Promise<string[]> {
+    return [...this.openHeads];
+  }
+  async getDefaultBranch(): Promise<string> {
+    return this.defaultBranch;
+  }
+  async getBranchHeadSha(branch: string): Promise<string> {
+    return this.branchHeads.get(branch) ?? `${branch}-sha`;
+  }
+  async commitFiles(input: { parentSha: string; files: ReadonlyArray<{ path: string; content: string }>; message: string }): Promise<string> {
+    const sha = `commit-${this.commitLog.length + 1}`;
+    this.commitLog.push({ parentSha: input.parentSha, files: [...input.files], message: input.message, sha });
+    return sha;
+  }
+  async listCheckRuns(sha: string): Promise<CheckRunSummary[]> {
+    return this.checks.get(sha) ?? [];
+  }
+  async listReviewBodies(_pr: number): Promise<string[]> {
+    return [...this.reviewBodies];
+  }
 
   async getPullRequest(pr: number): Promise<PullRequestRef> {
     const found = this.prs.get(pr);

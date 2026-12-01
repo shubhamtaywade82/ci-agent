@@ -4,7 +4,7 @@
  * Event mapping (the adoption contract):
  *   pull_request          → review
  *   workflow_run failure  → fix
- *   schedule              → scan
+ *   schedule              → scan (or issue-repair when the workflow selects it)
  *   workflow_dispatch     → selected mode
  *   repository_dispatch   → payload-selected mode
  */
@@ -81,16 +81,17 @@ export function route(input: RouterInput): RoutingDecision | { skip: "reason"; r
   }
 
   if (eventName === "schedule") {
+    // A scheduled run is a scan unless the workflow selects reported-issue repair.
+    const mode: AgentMode = input.selectedMode === "issue-repair" ? "issue-repair" : "scan";
     return {
-      task: { mode: "scan", repo: input.repo, sha: input.defaultBranch, isFork: false },
-      via: "schedule → scan",
+      task: { mode, repo: input.repo, sha: input.defaultBranch, isFork: false },
+      via: `schedule → ${mode}`,
     };
   }
 
   if (eventName === "workflow_dispatch" || eventName === "repository_dispatch" || eventName === "issue_comment") {
-    const mode = input.selectedMode === "fix" || input.selectedMode === "scan" || input.selectedMode === "review" || input.selectedMode === "triage"
-      ? (input.selectedMode as AgentMode)
-      : undefined;
+    const selectable: readonly string[] = ["fix", "scan", "review", "triage", "issue-repair"];
+    const mode = selectable.includes(input.selectedMode ?? "") ? (input.selectedMode as AgentMode) : undefined;
     if (!mode) return { skip: "reason", reason: `no valid mode selected for ${eventName}` };
     if (mode !== "review" && eventName === "issue_comment") {
       // A comment may only trigger the advisory review pipeline.

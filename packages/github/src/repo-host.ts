@@ -13,51 +13,27 @@
  *    to construct APPROVE / REQUEST_CHANGES reviews.
  */
 
-import { Octokit } from "@octokit/rest";
 import { createRequire } from "node:module";
+import { GitHubIssueHost, AGENT_BRANCH, type GitHubRepoHostOptions } from "./repo-host-issues.js";
+
+export type { GitHubRepoHostOptions } from "./repo-host-issues.js";
 import type {
+  CheckRunSummary,
   CreatePullRequestInput,
+  IssueCommentSummary,
   IssueInput,
+  IssueSummary,
   PullRequestCreated,
   PullRequestRef,
   PullRequestReviewInput,
   RepoHost,
 } from "@nemesis-oss/ci-agent-core";
 
-const require_ = createRequire(import.meta.url);
-
-export interface GitHubRepoHostOptions {
-  owner: string;
-  repo: string;
-  /** Auth token; absence means anonymous (read-only public repos). */
-  token?: string;
-  /** Octokit instance override (for tests). */
-  octokit?: Octokit;
-  /** API base URL (GHES support / tests). */
-  baseUrl?: string;
-}
-
 interface PrLabelName {
   name: string;
 }
 
-export class GitHubRepoHost implements RepoHost {
-  private readonly octokit: Octokit;
-  readonly owner: string;
-  readonly repo: string;
-
-  constructor(opts: GitHubRepoHostOptions) {
-    this.owner = opts.owner;
-    this.repo = opts.repo;
-    this.octokit =
-      opts.octokit ??
-      new Octokit({
-        ...(opts.token ? { auth: opts.token } : {}),
-        ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}),
-        userAgent: "nemesis-ci-agent",
-      });
-  }
-
+export class GitHubRepoHost extends GitHubIssueHost implements RepoHost {
   async getPullRequest(pr: number): Promise<PullRequestRef> {
     const { data } = await this.octokit.rest.pulls.get({
       owner: this.owner,
@@ -74,6 +50,8 @@ export class GitHubRepoHost implements RepoHost {
       headSha: data.head.sha,
       headRepoFullName: data.head.repo?.full_name ?? `${this.owner}/${this.repo}`,
       baseRefName: data.base.ref,
+      labels: (data.labels ?? []).map((l) => (typeof l === "string" ? l : (l.name ?? ""))),
+      changedLines: (data.additions ?? 0) + (data.deletions ?? 0),
     };
   }
 
@@ -127,7 +105,7 @@ export class GitHubRepoHost implements RepoHost {
   }
 
   async createBranch(name: string, sha: string): Promise<void> {
-    if (!name.startsWith("nemesis-agent/fix")) {
+    if (!AGENT_BRANCH.test(name)) {
       throw new Error("Refusing non-agent branch prefix.");
     }
     // Idempotent-ish: a race means the branch already exists; we accept 422
@@ -207,26 +185,6 @@ export class GitHubRepoHost implements RepoHost {
       sha: newCommit.data.sha,
       force: false,
     });
-  }
-
-  /**
-   * Preserve the executable bit when rewriting a file. A truncated tree
-   * (huge repos) falls back to 100644 for unseen paths.
-   */
-  private async existingFileMode(treeSha: string, path: string): Promise<"100644" | "100755"> {
-    try {
-      const { data } = await this.octokit.rest.git.getTree({
-        owner: this.owner,
-        repo: this.repo,
-        tree_sha: treeSha,
-        recursive: "1",
-      });
-      const entry = data.tree.find((e) => e.path === path);
-      if (entry?.mode === "100755") return "100755";
-      return "100644";
-    } catch {
-      return "100644";
-    }
   }
 
   async createPullRequest(input: CreatePullRequestInput): Promise<PullRequestCreated> {

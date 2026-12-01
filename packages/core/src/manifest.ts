@@ -1,3 +1,7 @@
+export * from "./manifest-types.js";
+import type { AgentManifest, Autonomy, DataClassification } from "./manifest-types.js";
+import { parseIssueRepair, requireAutonomy, requireBool, requireNonEmptyString, requireNonNegativeInt, requirePositiveInt, requireObject, requireStringArray } from "./manifest-values.js";
+
 /**
  * Policy manifest (`.nemesis/ci-agent.yml`) types and defaults.
  *
@@ -6,81 +10,6 @@
  * most conservative behavior (fail-closed, comment-only, no cloud
  * source exposure).
  */
-
-export type Autonomy =
-  | "comment" // review findings only
-  | "issue" // create an issue
-  | "draft-pr"; // branch + files + draft PR
-
-export type DataClassification = "public" | "internal" | "proprietary";
-
-export interface ManifestModes {
-  review: {
-    enabled: boolean;
-    autonomy: Autonomy;
-    maxChunks: number;
-    maxInputTokens: number;
-  };
-  fix: {
-    enabled: boolean;
-    autonomy: Autonomy;
-    optInLabel: string;
-    maxAttempts: number;
-    maxFiles: number;
-    maxFileBytes: number;
-    minConfidence: "high" | "medium" | "low";
-  };
-  scan: {
-    enabled: boolean;
-    schedule: "off" | "daily" | "weekly";
-    autonomy: Autonomy;
-    signals: string[];
-  };
-  triage: {
-    enabled: boolean;
-  };
-}
-
-export interface AgentManifest {
-  version: 1;
-  enabled: boolean;
-  project: {
-    name: string;
-    type: "auto" | string;
-    monorepo: "auto" | boolean;
-  };
-  toolchain: {
-    adapter: "auto" | string;
-    commands: {
-      install?: string;
-      verify?: string[];
-      lint?: string;
-      formatCheck?: string;
-    };
-  };
-  modes: ManifestModes;
-  policy: {
-    autoMerge: boolean;
-    requireHumanApproval: boolean;
-    allowPaths: string[];
-    denyPaths: string[];
-  };
-  dataPolicy: {
-    classification: DataClassification;
-    sendSourceToCloud: boolean;
-    redactPaths: string[];
-  };
-  llm: {
-    provider: string;
-    hostEnv: string;
-    apiKeyEnv: string;
-    modelEnv: string;
-  };
-  audit: {
-    format: "jsonl";
-    uploadArtifact: boolean;
-  };
-}
 
 export const DEFAULT_MANIFEST: AgentManifest = {
   version: 1,
@@ -91,7 +20,18 @@ export const DEFAULT_MANIFEST: AgentManifest = {
     commands: {},
   },
   modes: {
-    review: { enabled: true, autonomy: "comment", maxChunks: 6, maxInputTokens: 30_000 },
+    review: {
+      enabled: true,
+      autonomy: "comment",
+      maxChunks: 6,
+      maxInputTokens: 30_000,
+      findingIssues: { enabled: false, cap: 3, label: "ai-review-finding" },
+      gate: {
+        skipLabel: "no-ai-review",
+        selfChecks: ["advisory review (ollama cloud)"],
+        waitSeconds: 300,
+      },
+    },
     fix: {
       enabled: true,
       autonomy: "draft-pr",
@@ -116,6 +56,15 @@ export const DEFAULT_MANIFEST: AgentManifest = {
       ],
     },
     triage: { enabled: false },
+    issueRepair: {
+      enabled: false,
+      autonomy: "draft-pr",
+      maxAttempts: 2,
+      maxFiles: 5,
+      maxEditBytes: 60_000,
+      pickLimit: 25,
+      excludedLabels: ["wontfix", "duplicate", "invalid", "question", "blocked", "no-auto-fix"],
+    },
   },
   policy: {
     autoMerge: false,
@@ -240,6 +189,23 @@ export function parseManifest(input: unknown): AgentManifest {
         if (r.maxInputTokens !== undefined) {
           m.modes.review.maxInputTokens = requirePositiveInt(r.maxInputTokens, "modes.review.maxInputTokens");
         }
+        if (r.findingIssues !== undefined) {
+          const f = requireObject(r.findingIssues, "modes.review.findingIssues");
+          const target = m.modes.review.findingIssues;
+          if (f.enabled !== undefined) target.enabled = requireBool(f.enabled, "modes.review.findingIssues.enabled");
+          if (f.cap !== undefined) target.cap = requirePositiveInt(f.cap, "modes.review.findingIssues.cap");
+          if (f.label !== undefined) target.label = requireNonEmptyString(f.label, "modes.review.findingIssues.label");
+        }
+        if (r.gate !== undefined) {
+          const g = requireObject(r.gate, "modes.review.gate");
+          const target = m.modes.review.gate;
+          if (g.skipLabel !== undefined) target.skipLabel = requireNonEmptyString(g.skipLabel, "modes.review.gate.skipLabel");
+          if (g.selfChecks !== undefined) target.selfChecks = requireStringArray(g.selfChecks, "modes.review.gate.selfChecks");
+          if (g.maxChangedLines !== undefined) {
+            target.maxChangedLines = requirePositiveInt(g.maxChangedLines, "modes.review.gate.maxChangedLines");
+          }
+          if (g.waitSeconds !== undefined) target.waitSeconds = requireNonNegativeInt(g.waitSeconds, "modes.review.gate.waitSeconds");
+        }
       } else if (key === "fix") {
         if (s.enabled !== undefined) m.modes.fix.enabled = requireBool(s.enabled, "modes.fix.enabled");
         if (s.autonomy !== undefined) m.modes.fix.autonomy = requireAutonomy(s.autonomy, "modes.fix.autonomy");
@@ -281,6 +247,7 @@ export function parseManifest(input: unknown): AgentManifest {
         if (s.enabled !== undefined) m.modes.triage.enabled = requireBool(s.enabled, "modes.triage.enabled");
       }
     }
+    if (mo.issueRepair !== undefined) m.modes.issueRepair = parseIssueRepair(mo.issueRepair, m.modes.issueRepair);
   }
 
   // policy
@@ -364,23 +331,4 @@ export function parseManifest(input: unknown): AgentManifest {
   }
 
   return m;
-}
-
-function requireBool(v: unknown, field: string): boolean {
-  if (typeof v !== "boolean") throw new Error(`manifest: ${field} must be a boolean`);
-  return v;
-}
-
-function requireAutonomy(v: unknown, field: string): Autonomy {
-  if (!["comment", "issue", "draft-pr"].includes(String(v))) {
-    throw new Error(`manifest: ${field} must be one of comment|issue|draft-pr`);
-  }
-  return v as Autonomy;
-}
-
-function requirePositiveInt(v: unknown, field: string): number {
-  if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) {
-    throw new Error(`manifest: ${field} must be a positive integer`);
-  }
-  return v;
 }

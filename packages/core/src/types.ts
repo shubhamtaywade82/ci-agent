@@ -66,6 +66,12 @@ export interface PatchProposal {
 // Reviews
 // ---------------------------------------------------------------------------
 
+/**
+ * What the author is asked to do. Only `must-fix` describes a defect to address before merge; every
+ * other kind is optional. No kind ever blocks a merge (ARCHITECTURE: the agent never gates).
+ */
+export type CommentKind = "must-fix" | "suggestion" | "question" | "advice" | "nice-to-have";
+
 export interface ReviewFinding {
   path: string;
   /** First line of the issue. */
@@ -73,7 +79,10 @@ export interface ReviewFinding {
   /** Last line of a multi-line issue (see resolveEndLine). */
   endLine?: number;
   severity: Severity;
+  kind: CommentKind;
   message: string;
+  /** Replacement text for the anchored line (suggestion kind only, single line). */
+  replacement?: string;
 }
 
 export interface ReviewResult {
@@ -165,7 +174,7 @@ export interface EvidenceBundle {
 // Agent task / trigger context
 // ---------------------------------------------------------------------------
 
-export type AgentMode = "review" | "fix" | "scan" | "triage";
+export type AgentMode = "review" | "fix" | "scan" | "triage" | "issue-repair";
 
 export interface AgentTask {
   mode: AgentMode;
@@ -251,113 +260,5 @@ export interface AuditStore {
   append(event: AgentAuditEvent): Promise<void>;
 }
 
-// ---------------------------------------------------------------------------
-// Ports (the seams every adapter fills)
-// ---------------------------------------------------------------------------
-
-export interface PullRequestRef {
-  number: number;
-  title: string;
-  body: string | null;
-  state: "open" | "closed";
-  draft: boolean;
-  headRefName: string;
-  headSha: string;
-  headRepoFullName: string;
-  /** The branch the PR targets. */
-  baseRefName: string;
-}
-
-export interface ReviewCommentInput {
-  path: string;
-  line: number; // first line
-  endLine?: number; // last line of a multi-line comment
-  side: "RIGHT";
-  body: string;
-}
-export interface PullRequestReviewInput {
-  /** COMMIT is the only allowed event: the agent never APPROVEs/REQUEST_CHANGES. */
-  event: "COMMENT";
-  body: string;
-  comments: ReviewCommentInput[];
-  headSha?: string; // head SHA the diff was built from; comments are pinned to it
-}
-
-export interface CreatePullRequestInput {
-  title: string;
-  head: string;
-  base: string;
-  body: string;
-  draft: boolean;
-}
-
-export interface PullRequestCreated {
-  number: number;
-  htmlUrl: string;
-}
-
-export interface IssueInput {
-  title: string;
-  body: string;
-  labels?: string[];
-}
-
-/** Version-control host abstraction (GitHub adapter in packages/github). */
-export interface RepoHost {
-  getPullRequest(pr: number): Promise<PullRequestRef>;
-  getDiff(pr: number): Promise<string>;
-  getFile(path: string, ref: string): Promise<string>;
-  listPullRequestsForSha(sha: string): Promise<number[]>;
-  createBranch(name: string, sha: string): Promise<void>;
-  putFile(path: string, content: string, branch: string): Promise<void>;
-  createPullRequest(input: CreatePullRequestInput): Promise<PullRequestCreated>;
-  postReview(pr: number, review: PullRequestReviewInput): Promise<void>;
-  createIssue(input: IssueInput): Promise<void>;
-  /** Marker comment ledger: hidden HTML marker for fingerprint dedupe. */
-  findMarkerComment(pr: number, marker: string): Promise<{ id: number; body: string } | null>;
-  /**
-   * Commenter permission check for comment-triggered runs: resolves the
-   * collaborator permission level for a login (admin/maintain/write/read).
-   * `author_association` alone is too coarse — FIRST_TIME_CONTRIBUTOR and
-   * COLLABORATOR both need an API check to be meaningful.
-   */
-  getCollaboratorPermission?(login: string): Promise<string>;
-  /** Optional duplicate-fix guard: one deterministic branch per PR head. */
-  findExistingAgentFix?(branchName: string): Promise<{ pullRequestUrl: string | null; branchExists: boolean }>;
-  updateComment(pr: number, commentId: number, body: string): Promise<void>;
-  createComment(pr: number, body: string): Promise<number>;
-}
-
-/** CI system abstraction (GitHub Actions adapter in packages/github). */
-export interface CiProvider {
-  getRun(runId: string): Promise<{
-    id: number;
-    name: string;
-    conclusion: string | null;
-    headSha: string;
-    headBranch: string | null;
-    htmlUrl: string;
-  }>;
-  getFailedLogs(runId: string): Promise<string>;
-}
-
-/** Structured-output LLM port. Implementations MUST fail closed on parse. */
-export interface LlmPort {
-  structured<T>(input: {
-    schema: object;
-    system: string;
-    user: string;
-    maxInputTokens: number;
-    maxOutputTokens: number;
-  }): Promise<T & { __usage?: LlmUsageInfo }>;
-}
-
-// ---------------------------------------------------------------------------
-// Toolchain adapter port
-// ---------------------------------------------------------------------------
-
-export interface ToolchainAdapter {
-  readonly id: PackageManagerFamily;
-  /** Detection signals are file names, never file contents (headless, cheap). */
-  detect(repo: RepoSnapshot): Promise<ProjectProfile | null>;
-}
+// Port interfaces live in ports.ts; re-exported so importers of "types" see the same surface.
+export * from "./ports.js";

@@ -22,15 +22,47 @@ export const REVIEW_RESULT_SCHEMA = {
           line: { type: "integer", minimum: 1 },
           endLine: { type: "integer", minimum: 1 },
           severity: { enum: ["blocker", "major", "minor", "nit", "info"] },
+          kind: { enum: ["must-fix", "suggestion", "question", "advice", "nice-to-have"] },
           message: { type: "string", minLength: 1, maxLength: 2000 },
+          // A one-line replacement for the anchored line. Only used for suggestion findings.
+          replacement: { type: "string", maxLength: 500 },
         },
-        required: ["path", "line", "severity", "message"],
+        required: ["path", "line", "severity", "kind", "message"],
         additionalProperties: false,
       },
     },
     summary: { type: "string", maxLength: 4000 },
   },
   required: ["findings", "summary"],
+  additionalProperties: false,
+} as const;
+
+/**
+ * A reported-issue repair: exact-match edits against the files the issue names. Exact-match is the
+ * contract, not whole-file replacement, so a stale proposal is refused rather than applied blindly.
+ */
+export const ISSUE_REPAIR_SCHEMA = {
+  type: "object",
+  properties: {
+    title: { type: "string", minLength: 3, maxLength: 120 },
+    body: { type: "string", minLength: 1, maxLength: 4000 },
+    edits: {
+      type: "array",
+      maxItems: 8,
+      items: {
+        type: "object",
+        properties: {
+          path: { type: "string", minLength: 1, maxLength: 300 },
+          explanation: { type: "string", minLength: 1, maxLength: 1000 },
+          oldString: { type: "string", minLength: 1, maxLength: 60_000 },
+          newString: { type: "string", maxLength: 60_000 },
+        },
+        required: ["path", "explanation", "oldString", "newString"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["title", "body", "edits"],
   additionalProperties: false,
 } as const;
 
