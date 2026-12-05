@@ -25,7 +25,7 @@
     "verify:release": "npm run lint && npm run build && npm test && npm run pack:check"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
