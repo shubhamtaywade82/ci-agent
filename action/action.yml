@@ -12,7 +12,7 @@ branding:
 
 inputs:
   mode:
-    description: "auto | review | fix | scan | doctor | validate"
+    description: "auto | review | fix | fix-issue | scan | doctor | validate"
     required: false
     default: auto
   config:
@@ -37,6 +37,22 @@ inputs:
     description: "Failed workflow run ID (fix mode)"
     required: false
     default: ""
+  issue-number:
+    description: "Issue number (fix-issue mode; blank picks highest-priority open issue)"
+    required: false
+    default: ""
+  review-kind:
+    description: "correctness | security | testing | architecture | performance | maintainability | documentation | custom"
+    required: false
+    default: ""
+  review-instruction:
+    description: "Focus instruction when review-kind is custom (<= 500 chars)"
+    required: false
+    default: ""
+  probe:
+    description: "Run live Ollama Cloud connectivity canary in doctor mode (true|false)"
+    required: false
+    default: "false"
   ollama-api-key:
     description: "Ollama Cloud API key (usually secrets.OLLAMA_API_KEY)"
     required: false

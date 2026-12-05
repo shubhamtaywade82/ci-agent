@@ -5,6 +5,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { run } from "../src/run.js";
+import { doctor, doctorVerdict } from "../src/doctor.js";
 import { parseRepo, composeEvent, readGithubEnv } from "../src/env.js";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -285,5 +286,68 @@ describe("run — commenter permission gate (ported hardening)", () => {
     });
     expect(r.exitCode).toBe(2);
     expect(r.outcome).toBe("config-error");
+  });
+
+  it("exit 2 on unknown review kind instead of silently falling back", async () => {
+    const configPath = await writeManifest(MANIFEST);
+    const audit = new InMemoryAuditStore();
+    const host: RepoHost = {
+      async getPullRequest() { throw new Error("must not be reached"); },
+      async getDiff() { return ""; },
+      async getFile() { return ""; },
+      async listPullRequestsForSha() { return []; },
+      async createBranch() {},
+      async putFile() {},
+      async createPullRequest() { return { number: 1, htmlUrl: "u" }; },
+      async postReview() {},
+      async createIssue() {},
+      async findMarkerComment() { return null; },
+      async updateComment() {},
+      async createComment() { return 1; },
+    };
+    const llm: LlmPort = { async structured() { return { findings: [], summary: "" } as never; } };
+    const ci: CiProvider = {
+      async getRun() { return { id: 1, name: "ci", conclusion: "success", headSha: "a", headBranch: "m", htmlUrl: "u" }; },
+      async getFailedLogs() { return ""; },
+    };
+    const r = await run({
+      env: { GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "acme/widget", CI_AGENT_REVIEW_KIND: "invalid-kind" },
+      configPath,
+      overrides: {
+        ...overrides({ llm, host, ci, audit }),
+        payload: JSON.stringify({
+          pull_request: {
+            number: 1,
+            draft: false,
+            head: { ref: "feat/x", sha: "a".repeat(40), repo: { full_name: "acme/widget" } },
+            base: { ref: "main", repo: { full_name: "acme/widget" } },
+          },
+        }),
+      },
+      stdout: () => {},
+    });
+    expect(r.exitCode).toBe(2);
+    expect(r.outcome).toBe("config-error");
+  });
+
+  it("doctor --probe skips gracefully without key and passes offline canary mock with key", async () => {
+    const skipped = await doctor({ OLLAMA_MODEL: "beam", GH_TOKEN: "t" }, { probe: true });
+    expect(skipped.find((c) => c.id === "ollama-probe")?.status).toBe("warn");
+
+    const fakeFetch = async (url: string | URL) => {
+      if (String(url).endsWith("/api/tags")) {
+        return new Response(JSON.stringify({ models: [{ name: "beam" }] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(
+        JSON.stringify({ model: "beam", created_at: "2026-12-05T00:00:00Z", message: { role: "assistant", content: JSON.stringify({ status: "ok", reply: "canary ok" }) }, done: true }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+    const passed = await doctor(
+      { OLLAMA_API_KEY: "k", OLLAMA_MODEL: "beam", GH_TOKEN: "t", CI_WORKFLOW_NAME: "verify" },
+      { probe: true, fetch: fakeFetch as typeof fetch },
+    );
+    expect(doctorVerdict(passed)).toBe("pass");
+    expect(passed.find((c) => c.id === "ollama-probe")?.status).toBe("pass");
   });
 });

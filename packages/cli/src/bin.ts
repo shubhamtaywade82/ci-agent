@@ -5,7 +5,7 @@
  * Usage:
  *   ci-agent init    [--stdout] [--force] [--config <path>]   generate a conservative policy manifest
  *   ci-agent validate [--config <path>]                        validate the policy manifest, fail-closed
- *   ci-agent doctor                                            pre-flight adoption checks
+ *   ci-agent doctor  [--probe]                                 pre-flight adoption checks (and optional live canary)
  *   ci-agent run      [--config <path>]                        run the agent for the current event
  *
  * The exit-code contract is documented in run.ts.
@@ -75,7 +75,9 @@ async function main(): Promise<number> {
   }
 
   if (cmd === "doctor") {
-    const checks = await doctor(process.env);
+    const opts = flags(rest);
+    const probe = opts.get("probe") === true;
+    const checks = await doctor(process.env, { probe });
     for (const c of checks) {
       const icon = c.status === "pass" ? "✓" : c.status === "warn" ? "!" : "✗";
       console.log(`${icon} [${c.id}] ${c.title}: ${c.detail}`);

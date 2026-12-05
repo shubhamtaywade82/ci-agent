@@ -27,8 +27,9 @@ your default branch (trusted workflow code) and read PR data through the API.
 | `auto` | Routes on the workflow event (`issue_comment` command, `workflow_run` failure, schedule) | event-appropriate inputs |
 | `review` | One COMMENT-only review of a PR (fork/draft PRs are explicit skips, never failures) | `pr-number`; `expected-head-sha` when triggered by `repository_dispatch` |
 | `fix` | Bounded draft fix for a failed CI run (same-repo PR, opt-in label, unchanged head, attempt budget) | `pr-number` + `workflow-run-id` |
+| `fix-issue` | Bounded draft fix for a reported open issue (attempt ledger, policy guards, untrusted delimiters) | optional `issue-number` |
 | `scan` | Improvement scan → deduplicated issues | schedule or dispatch event |
-| `doctor` | Adoption pre-flight checks | nothing (no token needed) |
+| `doctor` | Adoption pre-flight checks (with optional live canary when `probe: true`) | nothing (no token needed unless `probe: true`) |
 | `validate` | Manifest validation only, fail-closed | nothing (no token needed) |
 
 Review autonomy is always `comment`. Fix autonomy is always `draft-pr`: it
@@ -38,12 +39,16 @@ never commits to a contributor branch and never merges.
 
 | Input | Default | Meaning |
 |---|---|---|
-| `mode` | `auto` | `auto \| review \| fix \| scan \| doctor \| validate` |
+| `mode` | `auto` | `auto \| review \| fix \| fix-issue \| scan \| doctor \| validate` |
 | `config` | `.nemesis/ci-agent.yml` | Path to the policy manifest |
 | `github-token` | `github.token` | Token for the GitHub adapter. Autofix mutation requires a GitHub **App installation token** — personal tokens are not a substitute for paths that must trigger downstream CI |
 | `pr-number` | — | Pull request number (`review` / `fix`) |
 | `expected-head-sha` | — | Expected PR head SHA from a trusted dispatcher (`review` via `repository_dispatch`; shape-checked, verified against the live PR before any cloud consultation) |
 | `workflow-run-id` | — | Failed workflow run id (`fix`) |
+| `issue-number` | — | Issue number (`fix-issue`; empty selects lowest-numbered open issue) |
+| `review-kind` | — | Focused review scope: `correctness \| security \| testing \| architecture \| performance \| maintainability \| documentation \| custom` |
+| `review-instruction` | — | Custom focus instruction when `review-kind: custom` (<= 500 chars; passed via env) |
+| `probe` | `false` | Run live Ollama Cloud connectivity canary inside `doctor` mode |
 | `ollama-api-key` | — | Ollama Cloud API key, usually `${{ secrets.OLLAMA_API_KEY }}` |
 | `ollama-host` | `https://ollama.com` | Ollama Cloud endpoint |
 | `model-review` / `model-fix` / `model-scan` | — | Per-mode model tags, usually `${{ vars.OLLAMA_MODEL_* }}` |

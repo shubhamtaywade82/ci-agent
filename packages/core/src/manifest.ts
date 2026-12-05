@@ -20,6 +20,9 @@ export interface ManifestModes {
     autonomy: Autonomy;
     maxChunks: number;
     maxInputTokens: number;
+    skipLabel: string;
+    requireGreenChecks: boolean;
+    selfChecks: string[];
   };
   fix: {
     enabled: boolean;
@@ -91,7 +94,15 @@ export const DEFAULT_MANIFEST: AgentManifest = {
     commands: {},
   },
   modes: {
-    review: { enabled: true, autonomy: "comment", maxChunks: 6, maxInputTokens: 30_000 },
+    review: {
+      enabled: true,
+      autonomy: "comment",
+      maxChunks: 6,
+      maxInputTokens: 30_000,
+      skipLabel: "no-ai-review",
+      requireGreenChecks: false,
+      selfChecks: ["nemesis ci-agent", "advisory review (Ollama Cloud)"],
+    },
     fix: {
       enabled: true,
       autonomy: "draft-pr",
@@ -234,28 +245,18 @@ export function parseManifest(input: unknown): AgentManifest {
         const r = s as Record<string, unknown>;
         if (r.enabled !== undefined) m.modes.review.enabled = requireBool(r.enabled, "modes.review.enabled");
         if (r.autonomy !== undefined) m.modes.review.autonomy = requireAutonomy(r.autonomy, "modes.review.autonomy");
-        if (r.maxChunks !== undefined) {
-          m.modes.review.maxChunks = requirePositiveInt(r.maxChunks, "modes.review.maxChunks");
-        }
-        if (r.maxInputTokens !== undefined) {
-          m.modes.review.maxInputTokens = requirePositiveInt(r.maxInputTokens, "modes.review.maxInputTokens");
-        }
+        if (r.maxChunks !== undefined) m.modes.review.maxChunks = requirePositiveInt(r.maxChunks, "modes.review.maxChunks");
+        if (r.maxInputTokens !== undefined) m.modes.review.maxInputTokens = requirePositiveInt(r.maxInputTokens, "modes.review.maxInputTokens");
+        if (r.skipLabel !== undefined) m.modes.review.skipLabel = requireString(r.skipLabel, "modes.review.skipLabel");
+        if (r.requireGreenChecks !== undefined) m.modes.review.requireGreenChecks = requireBool(r.requireGreenChecks, "modes.review.requireGreenChecks");
+        if (r.selfChecks !== undefined) m.modes.review.selfChecks = requireStringArray(r.selfChecks, "modes.review.selfChecks");
       } else if (key === "fix") {
         if (s.enabled !== undefined) m.modes.fix.enabled = requireBool(s.enabled, "modes.fix.enabled");
         if (s.autonomy !== undefined) m.modes.fix.autonomy = requireAutonomy(s.autonomy, "modes.fix.autonomy");
-        if (s.optInLabel !== undefined) {
-          if (typeof s.optInLabel !== "string") throw new Error("manifest: modes.fix.optInLabel must be a string");
-          m.modes.fix.optInLabel = s.optInLabel;
-        }
-        if (s.maxAttempts !== undefined) {
-          m.modes.fix.maxAttempts = requirePositiveInt(s.maxAttempts, "modes.fix.maxAttempts");
-        }
-        if (s.maxFiles !== undefined) {
-          m.modes.fix.maxFiles = requirePositiveInt(s.maxFiles, "modes.fix.maxFiles");
-        }
-        if (s.maxFileBytes !== undefined) {
-          m.modes.fix.maxFileBytes = requirePositiveInt(s.maxFileBytes, "modes.fix.maxFileBytes");
-        }
+        if (s.optInLabel !== undefined) m.modes.fix.optInLabel = requireString(s.optInLabel, "modes.fix.optInLabel");
+        if (s.maxAttempts !== undefined) m.modes.fix.maxAttempts = requirePositiveInt(s.maxAttempts, "modes.fix.maxAttempts");
+        if (s.maxFiles !== undefined) m.modes.fix.maxFiles = requirePositiveInt(s.maxFiles, "modes.fix.maxFiles");
+        if (s.maxFileBytes !== undefined) m.modes.fix.maxFileBytes = requirePositiveInt(s.maxFileBytes, "modes.fix.maxFileBytes");
         if (s.minConfidence !== undefined) {
           if (!["high", "medium", "low"].includes(String(s.minConfidence))) {
             throw new Error("manifest: modes.fix.minConfidence must be one of high|medium|low");
@@ -271,12 +272,7 @@ export function parseManifest(input: unknown): AgentManifest {
           }
           m.modes.scan.schedule = s.schedule as "off" | "daily" | "weekly";
         }
-        if (s.signals !== undefined) {
-          if (!Array.isArray(s.signals) || s.signals.some((v) => typeof v !== "string")) {
-            throw new Error("manifest: modes.scan.signals must be a string array");
-          }
-          m.modes.scan.signals = s.signals as string[];
-        }
+        if (s.signals !== undefined) m.modes.scan.signals = requireStringArray(s.signals, "modes.scan.signals");
       } else {
         if (s.enabled !== undefined) m.modes.triage.enabled = requireBool(s.enabled, "modes.triage.enabled");
       }
@@ -298,18 +294,8 @@ export function parseManifest(input: unknown): AgentManifest {
     if (po.requireHumanApproval !== undefined) {
       m.policy.requireHumanApproval = requireBool(po.requireHumanApproval, "policy.requireHumanApproval");
     }
-    if (po.allowPaths !== undefined) {
-      if (!Array.isArray(po.allowPaths) || po.allowPaths.some((v) => typeof v !== "string")) {
-        throw new Error("manifest: policy.allowPaths must be a string array");
-      }
-      m.policy.allowPaths = po.allowPaths as string[];
-    }
-    if (po.denyPaths !== undefined) {
-      if (!Array.isArray(po.denyPaths) || po.denyPaths.some((v) => typeof v !== "string")) {
-        throw new Error("manifest: policy.denyPaths must be a string array");
-      }
-      m.policy.denyPaths = po.denyPaths as string[];
-    }
+    if (po.allowPaths !== undefined) m.policy.allowPaths = requireStringArray(po.allowPaths, "policy.allowPaths");
+    if (po.denyPaths !== undefined) m.policy.denyPaths = requireStringArray(po.denyPaths, "policy.denyPaths");
   }
 
   // dataPolicy
@@ -327,12 +313,7 @@ export function parseManifest(input: unknown): AgentManifest {
     if (d.sendSourceToCloud !== undefined) {
       m.dataPolicy.sendSourceToCloud = requireBool(d.sendSourceToCloud, "dataPolicy.sendSourceToCloud");
     }
-    if (d.redactPaths !== undefined) {
-      if (!Array.isArray(d.redactPaths) || d.redactPaths.some((v) => typeof v !== "string")) {
-        throw new Error("manifest: dataPolicy.redactPaths must be a string array");
-      }
-      m.dataPolicy.redactPaths = d.redactPaths as string[];
-    }
+    if (d.redactPaths !== undefined) m.dataPolicy.redactPaths = requireStringArray(d.redactPaths, "dataPolicy.redactPaths");
     if (m.dataPolicy.classification === "proprietary" && m.dataPolicy.sendSourceToCloud) {
       throw new Error(
         "manifest: dataPolicy.proprietary with sendSourceToCloud=true requires explicit sendSourceToCloud=false — source must not reach a third party without sign-off",
@@ -383,4 +364,16 @@ function requirePositiveInt(v: unknown, field: string): number {
     throw new Error(`manifest: ${field} must be a positive integer`);
   }
   return v;
+}
+
+function requireString(v: unknown, field: string): string {
+  if (typeof v !== "string") throw new Error(`manifest: ${field} must be a string`);
+  return v;
+}
+
+function requireStringArray(v: unknown, field: string): string[] {
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) {
+    throw new Error(`manifest: ${field} must be a string array`);
+  }
+  return v as string[];
 }

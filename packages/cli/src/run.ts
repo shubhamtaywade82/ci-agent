@@ -25,13 +25,15 @@ import {
   InMemoryAuditStore,
   FileAuditStore,
   parseManifest,
+  parseReviewRequest,
   route,
+  runIssueFix,
   runReview,
   runFix,
   runScan,
   DEFAULT_MANIFEST,
 } from "@nemesis-oss/ci-agent-core";
-import type { AgentManifest, LlmPort, RepoHost, CiProvider, AuditStore } from "@nemesis-oss/ci-agent-core";
+import type { AgentManifest, LlmPort, RepoHost, CiProvider, AuditStore, ReviewRequest } from "@nemesis-oss/ci-agent-core";
 import { composeEvent, loadPayload, parseRepo, readGithubEnv } from "./env.js";
 
 /** Permission levels that may trigger the advisory pipeline by comment. */
@@ -115,6 +117,16 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
   const task = routed.task;
   say(`routed ${routed.via} → mode=${task.mode}`);
 
+  let reviewRequest: ReviewRequest | undefined;
+  if (task.mode === "review") {
+    const parsedReq = parseReviewRequest(event.reviewKind, event.reviewInstruction);
+    if (!parsedReq.ok) {
+      say(`::error::invalid review request: ${parsedReq.error}`);
+      return { exitCode: 2, mode: "review", outcome: "config-error", reason: parsedReq.error };
+    }
+    reviewRequest = parsedReq.value;
+  }
+
   // -- adapters ------------------------------------------------------------
   const parsed = parseRepo(event.repository);
   if (!parsed) {
@@ -183,7 +195,12 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
         say("::notice::skip: PR head SHA changed since the trusted dispatch");
         return { exitCode: 0, mode: "review", outcome: "skipped", reason: "head SHA changed" };
       }
-      const r = await runReview(pr, { host, llm, audit, manifest });
+      const r = await runReview(pr, { host, llm, audit, manifest, reviewRequest });
+      if (r.skipReasons && r.skipReasons.length > 0) {
+        const reason = r.skipReasons.map((x) => `${x.code}: ${x.detail}`).join("; ");
+        say(`::notice::skip: ${reason}`);
+        return { exitCode: 0, mode: "review", outcome: "skipped", reason };
+      }
       say(`review: posted=${r.posted} findings=${r.findings} skipped=${r.skipped}`);
       return { exitCode: 0, mode: "review", outcome: r.posted ? "reviewed" : "no-findings" };
     }
@@ -198,6 +215,20 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
       return {
         exitCode: r.outcome === "aborted" ? 1 : 0,
         mode: "fix",
+        outcome: r.outcome,
+        reason: r.reason,
+      };
+    }
+
+    if (task.mode === "fix-issue") {
+      const r = await runIssueFix(
+        { repo: event.repository, issueNumber: task.issueNumber ?? event.issueNumber },
+        { host, llm, audit, manifest },
+      );
+      say(`fix-issue: outcome=${r.outcome} attempt=${r.attempt}${r.prUrl ? ` pr=${r.prUrl}` : ""}${r.reason ? ` reason=${r.reason}` : ""}`);
+      return {
+        exitCode: r.outcome === "aborted" ? 1 : 0,
+        mode: "fix-issue",
         outcome: r.outcome,
         reason: r.reason,
       };
