@@ -96,10 +96,12 @@ const HEAD_ENTRY_RE = /^([a-z-]+)@([0-9a-f]{7,40})$/i;
 
 /** Parse `reviewed-heads: correctness@abc1234,security@abc1234` from a marker comment body. */
 export function parseReviewedHeads(body: string): Array<{ kind: string; sha: string }> {
-  const m = /^reviewed-heads:\s*(.*)$/m.exec(body);
-  if (!m?.[1]) return [];
+  const line = body.split("\n").find((l) => l.startsWith("reviewed-heads:"));
+  if (!line) return [];
+  const raw = line.slice("reviewed-heads:".length).trim();
+  if (!raw) return [];
   const out: Array<{ kind: string; sha: string }> = [];
-  for (const part of m[1].split(",")) {
+  for (const part of raw.split(",")) {
     const entry = HEAD_ENTRY_RE.exec(part.trim());
     if (entry?.[1] && entry[2]) out.push({ kind: entry[1], sha: entry[2] });
   }

@@ -49,7 +49,8 @@ export async function probeOllamaCloud(opts: ProbeOptions): Promise<ProbeResult>
     return { ok: false, gate: "config", detail: "OLLAMA_MODEL is required for canary probe" };
   }
 
-  const host = (opts.host ?? process.env.OLLAMA_HOST ?? "https://ollama.com").replace(/\/+$/, "");
+  let host = opts.host ?? process.env.OLLAMA_HOST ?? "https://ollama.com";
+  while (host.endsWith("/")) host = host.slice(0, -1);
   const client = new OllamaClient({
     baseUrl: host,
     apiKey,
