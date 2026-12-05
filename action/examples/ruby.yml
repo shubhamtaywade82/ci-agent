@@ -1,0 +1,47 @@
+# Sample manifest for a Ruby/Bundler repository (conservative defaults).
+version: 1
+enabled: true
+project:
+  type: ruby
+toolchain:
+  adapter: ruby-bundler
+  commands:
+    install: bundle install --jobs 4
+    verify:
+      - bundle install --jobs 4
+      - bundle exec rspec
+      - bundle exec rubocop
+modes:
+  review:
+    enabled: true
+    autonomy: comment
+    maxChunks: 6
+    maxInputTokens: 30000
+  fix:
+    enabled: true
+    autonomy: draft-pr
+    optInLabel: nemesis:autofix
+    maxAttempts: 2
+    maxFiles: 5
+    maxFileBytes: 60000
+    minConfidence: medium
+  scan:
+    enabled: true
+    schedule: weekly
+    autonomy: issue
+policy:
+  autoMerge: false
+  requireHumanApproval: true
+  allowPaths: ["lib/**", "app/**", "spec/**", "docs/**"]
+  denyPaths: [".github/**", "**/Gemfile.lock", "**/*.lock", "**/.env*", "**/*secret*", "**/migrations/**"]
+dataPolicy:
+  classification: internal
+  sendSourceToCloud: false
+  redactPaths: ["**/.env*", "**/*secret*", "**/credentials*"]
+llm:
+  provider: ollama-cloud
+  apiKeyEnv: OLLAMA_API_KEY
+  modelEnv: OLLAMA_MODEL
+audit:
+  format: jsonl
+  uploadArtifact: true

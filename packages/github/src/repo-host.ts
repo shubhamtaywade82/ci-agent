@@ -16,13 +16,13 @@
 import { Octokit } from "@octokit/rest";
 import { createRequire } from "node:module";
 import type {
-  CreatePullRequestInput,
-  IssueInput,
-  PullRequestCreated,
-  PullRequestRef,
-  PullRequestReviewInput,
-  RepoHost,
+  CheckRunRef, CreatePullRequestInput, IssueInput, PullRequestCreated,
+  PullRequestRef, PullRequestReviewInput, RepoHost,
 } from "@nemesis-oss/ci-agent-core";
+import {
+  fetchCheckRunsForRef, fetchDefaultBranch, fetchIssueComments,
+  fetchOpenIssues, fetchSnapshotPaths,
+} from "./repo-queries.js";
 
 const require_ = createRequire(import.meta.url);
 
@@ -157,46 +157,21 @@ export class GitHubRepoHost implements RepoHost {
       ref: `heads/${branch}`,
     });
     const parentSha = ref.data.object.sha;
-
-    // Create blobs for the file.
     const blob = await this.octokit.rest.git.createBlob({
-      owner: this.owner,
-      repo: this.repo,
-      content: Buffer.from(content, "utf8").toString("base64"),
-      encoding: "base64",
+      owner: this.owner, repo: this.repo,
+      content: Buffer.from(content, "utf8").toString("base64"), encoding: "base64",
     });
-
-    // Read the current tree to preserve unrelated entries, and the existing
-    // file mode so rewriting a file never silently drops its executable bit
-    // (ported from upstream hardening).
-    const commit = await this.octokit.rest.git.getCommit({
-      owner: this.owner,
-      repo: this.repo,
-      commit_sha: parentSha,
-    });
+    // Preserve unrelated tree entries and executable file mode when rewriting a file.
+    const commit = await this.octokit.rest.git.getCommit({ owner: this.owner, repo: this.repo, commit_sha: parentSha });
     const baseTree = commit.data.tree.sha;
     const existingMode = await this.existingFileMode(baseTree, path);
-
     const tree = await this.octokit.rest.git.createTree({
-      owner: this.owner,
-      repo: this.repo,
-      base_tree: baseTree,
-      tree: [
-        {
-          path,
-          mode: existingMode,
-          type: "blob",
-          sha: blob.data.sha,
-        },
-      ],
+      owner: this.owner, repo: this.repo, base_tree: baseTree,
+      tree: [{ path, mode: existingMode, type: "blob", sha: blob.data.sha }],
     });
-
     const newCommit = await this.octokit.rest.git.createCommit({
-      owner: this.owner,
-      repo: this.repo,
-      message: `nemesis ci-agent: propose ${path}`,
-      tree: tree.data.sha,
-      parents: [parentSha],
+      owner: this.owner, repo: this.repo, message: `nemesis ci-agent: propose ${path}`,
+      tree: tree.data.sha, parents: [parentSha],
     });
 
     // Update the branch ref — a force-free fast-forward update.
@@ -362,4 +337,10 @@ export class GitHubRepoHost implements RepoHost {
     });
     return data.permission;
   }
+
+  getCheckRunsForRef = (ref: string): Promise<CheckRunRef[]> => fetchCheckRunsForRef(this.octokit, this.owner, this.repo, ref);
+  getDefaultBranch = () => fetchDefaultBranch(this.octokit, this.owner, this.repo);
+  listIssues = () => fetchOpenIssues(this.octokit, this.owner, this.repo);
+  listIssueComments = (n: number) => fetchIssueComments(this.octokit, this.owner, this.repo, n);
+  listSnapshotPaths = (ref: string) => fetchSnapshotPaths(this.octokit, this.owner, this.repo, ref);
 }

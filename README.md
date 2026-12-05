@@ -21,8 +21,8 @@ Many repo policy manifests. Many toolchain adapters. Zero repo-specific agent lo
 | `packages/ollama-cloud` | The only package coupled to `@nemesis-oss/ollama-sdk` (`OllamaClient`, Bearer auth, timeout/retry). The SDK fail-fasts `format` on cloud endpoints, so JSON is enforced via prompt + client-side Ajv validation — fail-closed. |
 | `packages/github` | Octokit `RepoHost` + GitHub Actions `CiProvider` (failed-job log zip, Git Data API commits, COMMENT-only reviews, marker-comment ledger). |
 | `packages/toolchains` | Detection registry (npm/pnpm/yarn/bun/uv/poetry/pip/go/cargo/maven/gradle/dotnet/docker/terraform/make) + JUnit/lcov/SARIF parsers. |
-| `packages/cli` | CLI (`ci-agent run | doctor`), composition root, exit-code contract. |
-| `action/` | GitHub Action (`node20`, pre-bundled `dist/index.js` — no runtime `npm install`). |
+| `packages/cli` | CLI (`ci-agent init | validate | doctor | run`), composition root, exit-code contract. |
+| `action/` | GitHub Action (`node24`, pre-bundled `dist/index.js` — no runtime `npm install`; docs, per-toolchain example manifests and an external fixture under `action/`). |
 
 ## Features
 
@@ -52,10 +52,13 @@ Many repo policy manifests. Many toolchain adapters. Zero repo-specific agent lo
 
 ## Requirements
 
-- Node.js 24+
+- **Runtime support (documented deliberately — see [docs/operations.md](docs/operations.md)):**
+  - CLI and library packages (`@nemesis-oss/ci-agent*`): Node **>= 22** (the `engines` field is the contract)
+  - GitHub Action: bundled **Node 24** runtime — the calling repository needs no local Node.js
+  - This repository's own development/CI: Node 24
 - GitHub Actions
-- Ollama Cloud API key and model variables
-- GitHub App installation token for draft autofix PR creation
+- Ollama Cloud API key and model variables (model-backed modes)
+- GitHub App installation token for draft autofix PR creation (fix mode)
 
 ## Develop (this repo)
 
@@ -63,12 +66,24 @@ Many repo policy manifests. Many toolchain adapters. Zero repo-specific agent lo
 npm ci
 npm run build     # tsc -b, all packages
 npm test          # offline suite, LLM port mocked, architecture boundary test
+node packages/cli/dist/bin.js init --stdout   # preview a generated manifest for this repo
+node packages/cli/dist/bin.js validate        # validate the dogfood manifest
 node packages/cli/dist/bin.js doctor
 ```
 
 ## Configuration
 
-Create `.nemesis/ci-agent.yml`:
+Generate a conservative manifest with the toolchain auto-detected from your
+repository's marker files (idempotent, never overwrites without `--force`,
+never touches anything but the manifest):
+
+```bash
+npx @nemesis-oss/ci-agent init
+```
+
+Or create `.nemesis/ci-agent.yml` by hand — per-toolchain sample manifests are
+in [`action/examples/`](action/examples/) — and validate it fail-closed with
+`npx @nemesis-oss/ci-agent validate`:
 
 ```yaml
 version: 1
@@ -185,17 +200,16 @@ commits, because those commits do not trigger subsequent workflows by default.
 ## CLI
 
 ```bash
-ci-agent run      # route on the current GitHub event
-ci-agent doctor   # adoption pre-flight checks
+ci-agent init      # generate a conservative .nemesis/ci-agent.yml (toolchain auto-detected)
+                   #   --stdout prints it; --force replaces with a .bak backup
+                   #   never edits branch protection, secrets or workflows
+ci-agent validate  # fail-closed manifest validation (no token, no model)
+ci-agent doctor    # adoption pre-flight checks
+ci-agent run       # route on the current GitHub event
 ```
 
-Library entry points:
-
-```bash
-nemesis-ci validate --config .nemesis/ci-agent.yml
-nemesis-ci policy-check --config .nemesis/ci-agent.yml --paths src/index.ts,tests/index.test.ts
-nemesis-ci evidence --config .nemesis/ci-agent.yml
-```
+The Action's `mode: validate` / `mode: doctor` inputs expose the same two
+checks inside GitHub Actions (see [`action/README.md`](action/README.md)).
 
 ## Exit codes
 
@@ -207,6 +221,10 @@ nemesis-ci evidence --config .nemesis/ci-agent.yml
 
 ## Further documentation
 
+- `action/README.md` — complete Action contract: modes, inputs, outputs, exit codes, permissions, secrets, events, examples and the external fixture
+- `action/examples/` — sample manifests for npm/pnpm/Bun/Ruby/Go/Cargo/monorepo
+- `action/fixture/` — copy-paste caller workflows for an external repository (validate + review)
+- `docs/operations.md` — runtime support, install/upgrade/rollback, troubleshooting table
 - `docs/adoption.md` — step-by-step adoption guide
 - `docs/manifest-reference.md` — full manifest field reference
 - `docs/ARCHITECTURE.md`, `docs/THREAT-MODEL.md`, `docs/CONFIGURATION.md`, `docs/ROADMAP.md`

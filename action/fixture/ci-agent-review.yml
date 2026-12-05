@@ -1,0 +1,61 @@
+# External caller template: advisory review through the ci-agent Action.
+#
+# Copy this file into a DIFFERENT repository as
+# .github/workflows/ci-agent-review.yml — it consumes the published Action
+# and never clones the ci-agent repository. The workflow runs trusted
+# default-branch code only; the PR diff is read through the GitHub API as
+# data and PR source is never checked out or executed.
+#
+# Setup before first run:
+#   1. `npx @nemesis-oss/ci-agent init` in the repository root (generates a
+#      conservative .nemesis/ci-agent.yml) or copy one from action/examples/.
+#   2. Add the OLLAMA_API_KEY secret and OLLAMA_MODEL_REVIEW variable.
+#   3. Run `workflow_dispatch` once with mode validate, then doctor.
+#   4. Only then enable review (dispatch from a trusted dispatcher that
+#      supplies pr-number and expected-head-sha, per the README).
+#
+# Pin the Action to a full commit SHA (recommended) or reviewed release tag.
+
+name: ci-agent advisory review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: 'Pull request number to review'
+        required: true
+        type: string
+      expected-head-sha:
+        description: 'Expected PR head SHA (fail-closed staleness check)'
+        required: false
+        default: ''
+        type: string
+  repository_dispatch:
+    types: [ci-agent-review]
+
+permissions:
+  contents: read
+  pull-requests: write   # posting the COMMENT-only review
+  checks: read           # the review gate reads check runs
+  statuses: read
+  issues: write          # must-fix findings are filed as issues
+
+concurrency:
+  group: ci-agent-review-${{ github.event.client_payload.pr_number || inputs.pr-number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: advisory review (Ollama Cloud)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Run ci-agent (review, COMMENT-only)
+        uses: shubhamtaywade82/ci-agent@<full-commit-sha>
+        with:
+          mode: review
+          pr-number: ${{ github.event.client_payload.pr_number || inputs.pr-number }}
+          expected-head-sha: ${{ github.event.client_payload.head_sha || inputs.expected-head-sha }}
+          github-token: ${{ github.token }}
+          ollama-api-key: ${{ secrets.OLLAMA_API_KEY }}
+          model-review: ${{ vars.OLLAMA_MODEL_REVIEW }}

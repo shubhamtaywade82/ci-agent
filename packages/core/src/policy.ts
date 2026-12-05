@@ -86,7 +86,7 @@ export function evaluatePolicy(manifest: AgentManifest, subject: PolicySubject):
   const modeCfg: { enabled: boolean; autonomy: Autonomy } =
     mode === "review"
       ? manifest.modes.review
-      : mode === "fix"
+      : mode === "fix" || mode === "fix-issue"
         ? manifest.modes.fix
         : mode === "scan"
           ? manifest.modes.scan

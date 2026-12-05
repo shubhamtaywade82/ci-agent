@@ -10,6 +10,7 @@ import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { parseManifest, DEFAULT_MANIFEST } from "@nemesis-oss/ci-agent-core";
+import { probeOllamaCloud } from "@nemesis-oss/ci-agent-ollama-cloud";
 import { readFile } from "node:fs/promises";
 
 export interface DoctorCheck {
@@ -19,7 +20,17 @@ export interface DoctorCheck {
   detail: string;
 }
 
-export async function doctor(env: NodeJS.ProcessEnv = process.env): Promise<DoctorCheck[]> {
+export interface DoctorOptions {
+  /** Run optional 3-gate live Ollama Cloud connectivity canary when OLLAMA_API_KEY is set. */
+  probe?: boolean;
+  /** Override fetch for offline unit tests. */
+  fetch?: typeof fetch;
+}
+
+export async function doctor(
+  env: NodeJS.ProcessEnv = process.env,
+  opts: DoctorOptions = {},
+): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
 
   // D1: manifest present & valid
@@ -82,6 +93,31 @@ export async function doctor(env: NodeJS.ProcessEnv = process.env): Promise<Doct
       ? `"${workflowName}" (workflow_run filters on the workflow name, not the filename)`
       : "not set — fix mode needs the exact workflow name of your verify pipeline (V4)",
   });
+
+  // D5: optional live Ollama Cloud connectivity canary (--probe)
+  if (opts.probe) {
+    if (!apiKey) {
+      checks.push({
+        id: "ollama-probe",
+        title: "Ollama Cloud canary probe",
+        status: "warn",
+        detail: "OLLAMA_API_KEY not configured — connectivity canary skipped (explicit skip, not failure)",
+      });
+    } else {
+      const probe = await probeOllamaCloud({
+        host,
+        apiKey,
+        model: model ?? "",
+        fetch: opts.fetch,
+      });
+      checks.push({
+        id: "ollama-probe",
+        title: "Ollama Cloud canary probe",
+        status: probe.ok ? (probe.skipped ? "warn" : "pass") : "fail",
+        detail: probe.detail,
+      });
+    }
+  }
 
   return checks;
 }

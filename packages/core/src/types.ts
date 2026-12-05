@@ -165,25 +165,22 @@ export interface EvidenceBundle {
 // Agent task / trigger context
 // ---------------------------------------------------------------------------
 
-export type AgentMode = "review" | "fix" | "scan" | "triage";
+export type AgentMode = "review" | "fix" | "fix-issue" | "scan" | "triage";
 
 export interface AgentTask {
   mode: AgentMode;
   repo: string;
   /** PR number when the task is PR-scoped. */
   prNumber?: number;
+  /** Issue number when repairing a reported issue. */
+  issueNumber?: number;
   /** Failed CI run id when the task is failure-scoped. */
   runId?: string;
-  /** SHA the evidence is anchored to. */
   sha: string;
-  /** Fork provenance — untrusted PRs must be skipped, not executed. */
   headRepoFullName?: string;
   isFork: boolean;
-  /** Branch naming for fix tasks: nemesis-agent/fix/{runId}/a{attempt} */
   fixBranchPrefix?: string;
-  /** Attempt number parsed from an existing agent fix branch, if any. */
   fixAttempt?: number;
-  /** head branch (for fix PR base resolution) */
   headBranch?: string;
 }
 
@@ -302,30 +299,34 @@ export interface IssueInput {
   labels?: string[];
 }
 
+export interface CheckRunRef {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
 /** Version-control host abstraction (GitHub adapter in packages/github). */
 export interface RepoHost {
   getPullRequest(pr: number): Promise<PullRequestRef>;
   getDiff(pr: number): Promise<string>;
   getFile(path: string, ref: string): Promise<string>;
   listPullRequestsForSha(sha: string): Promise<number[]>;
+  getLabels?(pr: number): Promise<string[]>;
+  getCheckRunsForRef?(ref: string): Promise<CheckRunRef[]>;
   createBranch(name: string, sha: string): Promise<void>;
   putFile(path: string, content: string, branch: string): Promise<void>;
   createPullRequest(input: CreatePullRequestInput): Promise<PullRequestCreated>;
   postReview(pr: number, review: PullRequestReviewInput): Promise<void>;
   createIssue(input: IssueInput): Promise<void>;
-  /** Marker comment ledger: hidden HTML marker for fingerprint dedupe. */
   findMarkerComment(pr: number, marker: string): Promise<{ id: number; body: string } | null>;
-  /**
-   * Commenter permission check for comment-triggered runs: resolves the
-   * collaborator permission level for a login (admin/maintain/write/read).
-   * `author_association` alone is too coarse — FIRST_TIME_CONTRIBUTOR and
-   * COLLABORATOR both need an API check to be meaningful.
-   */
   getCollaboratorPermission?(login: string): Promise<string>;
-  /** Optional duplicate-fix guard: one deterministic branch per PR head. */
   findExistingAgentFix?(branchName: string): Promise<{ pullRequestUrl: string | null; branchExists: boolean }>;
   updateComment(pr: number, commentId: number, body: string): Promise<void>;
   createComment(pr: number, body: string): Promise<number>;
+  getDefaultBranch?(): Promise<{ name: string; headSha: string }>;
+  listIssues?(): Promise<Array<{ number: number; title: string; body: string; labels: string[]; state: string; isPullRequest: boolean }>>;
+  listIssueComments?(issueNumber: number): Promise<Array<{ id: number; body: string }>>;
+  listSnapshotPaths?(ref: string): Promise<string[]>;
 }
 
 /** CI system abstraction (GitHub Actions adapter in packages/github). */
