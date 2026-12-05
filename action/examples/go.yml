@@ -1,0 +1,48 @@
+# Sample manifest for a Go modules repository (conservative defaults).
+version: 1
+enabled: true
+project:
+  type: go
+toolchain:
+  adapter: go
+  commands:
+    install: go mod download
+    verify:
+      - go mod download
+      - go build ./...
+      - go test ./...
+      - go vet ./...
+modes:
+  review:
+    enabled: true
+    autonomy: comment
+    maxChunks: 6
+    maxInputTokens: 30000
+  fix:
+    enabled: true
+    autonomy: draft-pr
+    optInLabel: nemesis:autofix
+    maxAttempts: 2
+    maxFiles: 5
+    maxFileBytes: 60000
+    minConfidence: medium
+  scan:
+    enabled: true
+    schedule: weekly
+    autonomy: issue
+policy:
+  autoMerge: false
+  requireHumanApproval: true
+  allowPaths: ["**/*.go", "docs/**"]
+  denyPaths: [".github/**", "**/go.sum", "**/.env*", "**/*secret*", "**/migrations/**"]
+dataPolicy:
+  classification: internal
+  sendSourceToCloud: false
+  redactPaths: ["**/.env*", "**/*secret*", "**/credentials*"]
+llm:
+  provider: ollama-cloud
+  apiKeyEnv: OLLAMA_API_KEY
+  modelEnv: OLLAMA_MODEL
+audit:
+  format: jsonl
+  uploadArtifact: true

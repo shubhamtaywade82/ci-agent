@@ -1,0 +1,40 @@
+# External caller template: manifest validation + doctor, zero credentials.
+#
+# Copy into a different repository as .github/workflows/ci-agent-validate.yml
+# and run it on workflow_dispatch and on changes to .nemesis/ci-agent.yml.
+# It proves adoption readiness without any token or model: `validate` parses
+# the manifest fail-closed and `doctor` reports pre-flight checks.
+
+name: ci-agent validate
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.nemesis/ci-agent.yml'
+      - '.github/workflows/ci-agent-validate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: manifest validation (no credentials)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the manifest
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: ci-agent validate
+        uses: shubhamtaywade82/ci-agent@<full-commit-sha>
+        with:
+          mode: validate
+
+      - name: ci-agent doctor
+        uses: shubhamtaywade82/ci-agent@<full-commit-sha>
+        with:
+          mode: doctor
