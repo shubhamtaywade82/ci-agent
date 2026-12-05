@@ -19,6 +19,10 @@ export interface GithubEnv {
   token: string | null;
   /** Repo path on the runner (GITHUB_WORKSPACE). */
   workspace: string | null;
+  /** Focused review kind (optional env override). */
+  reviewKind?: string;
+  /** Focused review custom instruction (env-only, never interpolated). */
+  reviewInstruction?: string;
 }
 
 export function readGithubEnv(env: NodeJS.ProcessEnv = process.env): GithubEnv {
@@ -30,6 +34,8 @@ export function readGithubEnv(env: NodeJS.ProcessEnv = process.env): GithubEnv {
     runId: env.GITHUB_RUN_ID ?? null,
     token: env.GH_TOKEN ?? env.GITHUB_TOKEN ?? null,
     workspace: env.GITHUB_WORKSPACE ?? null,
+    reviewKind: env.CI_AGENT_REVIEW_KIND,
+    reviewInstruction: env.CI_AGENT_REVIEW_INSTRUCTION,
   };
 }
 
@@ -48,11 +54,11 @@ export interface GithubPayload {
     head_repository: { full_name: string };
   };
   repository?: { default_branch?: string; full_name?: string };
-  inputs?: { mode?: string };
+  inputs?: { mode?: string; kind?: string; instruction?: string; issue?: string };
   /** issue_comment payload: the comment author (permission-checked). */
   comment?: { user?: { login?: string } };
   /** repository_dispatch payload */
-  client_payload?: { mode?: string; run_id?: string; pr_number?: number; sha?: string };
+  client_payload?: { mode?: string; run_id?: string; pr_number?: number; issue_number?: number; sha?: string; kind?: string; instruction?: string };
 }
 
 export async function loadPayload(path: string | null): Promise<GithubPayload> {
@@ -74,6 +80,9 @@ export interface ComposedEvent {
   selectedMode?: string;
   runId?: string;
   prNumber?: number;
+  issueNumber?: number;
+  reviewKind?: string;
+  reviewInstruction?: string;
   /** Comment author login for issue_comment-triggered runs. */
   commentLogin?: string;
 }
@@ -81,6 +90,7 @@ export interface ComposedEvent {
 export function composeEvent(env: GithubEnv, payload: GithubPayload): ComposedEvent {
   const selectedMode =
     payload.inputs?.mode ?? payload.client_payload?.mode ?? undefined;
+  const rawIssue = payload.client_payload?.issue_number ?? (payload.inputs?.issue ? Number(payload.inputs.issue) : undefined);
   return {
     eventName: env.eventName,
     repository: env.repository || (payload.repository?.full_name ?? ""),
@@ -90,6 +100,9 @@ export function composeEvent(env: GithubEnv, payload: GithubPayload): ComposedEv
     selectedMode,
     runId: payload.client_payload?.run_id ?? (env.runId ?? undefined),
     prNumber: payload.client_payload?.pr_number,
+    issueNumber: Number.isInteger(rawIssue) && (rawIssue ?? 0) > 0 ? rawIssue : undefined,
+    reviewKind: env.reviewKind ?? payload.inputs?.kind ?? payload.client_payload?.kind,
+    reviewInstruction: env.reviewInstruction ?? payload.inputs?.instruction ?? payload.client_payload?.instruction,
     commentLogin: payload.comment?.user?.login,
   };
 }

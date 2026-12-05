@@ -177,3 +177,6 @@ function tryParse(s: string): unknown {
     return undefined;
   }
 }
+
+export { probeOllamaCloud } from "./probe.js";
+export type { ProbeOptions, ProbeResult } from "./probe.js";

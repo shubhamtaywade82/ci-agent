@@ -38,11 +38,13 @@ async function main(): Promise<void> {
   process.env.OLLAMA_MODEL_REVIEW = input("model-review") || defaultModel;
   process.env.OLLAMA_MODEL_FIX = input("model-fix") || defaultModel;
   process.env.OLLAMA_MODEL_SCAN = input("model-scan") || defaultModel;
+  if (input("review-kind")) process.env.CI_AGENT_REVIEW_KIND = input("review-kind");
+  if (input("review-instruction")) process.env.CI_AGENT_REVIEW_INSTRUCTION = input("review-instruction");
   const token = input("github-token") || process.env.GITHUB_TOKEN || "";
   if (token) process.env.GH_TOKEN = token;
 
   if (mode === "doctor") {
-    const checks = await doctor(process.env);
+    const checks = await doctor(process.env, { probe: input("probe") === "true" });
     for (const c of checks) {
       const line = `[${c.id}] ${c.status}: ${c.detail}`;
       if (c.status === "pass") info(line);
@@ -139,6 +141,27 @@ async function main(): Promise<void> {
     if (result.reason) setOutput("reason", result.reason);
     if (result.exitCode !== 0) {
       setFailed(`ci-agent fix: ${result.outcome}${result.reason ? ` — ${result.reason}` : ""} (exit ${result.exitCode})`);
+    }
+    return;
+  }
+
+  if (mode === "fix-issue") {
+    const issueNum = input("issue-number");
+    const result = await run({
+      configPath: config,
+      env: process.env,
+      overrides: {
+        payload: JSON.stringify({
+          repository: { default_branch: "main", full_name: process.env.GITHUB_REPOSITORY ?? "" },
+          inputs: { mode: "fix-issue", ...(issueNum ? { issue: issueNum } : {}) },
+        }),
+      },
+    });
+    setOutput("mode", result.mode);
+    setOutput("outcome", result.outcome);
+    if (result.reason) setOutput("reason", result.reason);
+    if (result.exitCode !== 0) {
+      setFailed(`ci-agent fix-issue: ${result.outcome}${result.reason ? ` — ${result.reason}` : ""} (exit ${result.exitCode})`);
     }
     return;
   }

@@ -88,9 +88,14 @@ export function route(input: RouterInput): RoutingDecision | { skip: "reason"; r
   }
 
   if (eventName === "workflow_dispatch" || eventName === "repository_dispatch" || eventName === "issue_comment") {
-    const mode = input.selectedMode === "fix" || input.selectedMode === "scan" || input.selectedMode === "review" || input.selectedMode === "triage"
-      ? (input.selectedMode as AgentMode)
-      : undefined;
+    const mode =
+      input.selectedMode === "fix" ||
+      input.selectedMode === "fix-issue" ||
+      input.selectedMode === "scan" ||
+      input.selectedMode === "review" ||
+      input.selectedMode === "triage"
+        ? (input.selectedMode as AgentMode)
+        : undefined;
     if (!mode) return { skip: "reason", reason: `no valid mode selected for ${eventName}` };
     if (mode !== "review" && eventName === "issue_comment") {
       // A comment may only trigger the advisory review pipeline.
