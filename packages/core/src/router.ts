@@ -43,6 +43,24 @@ export interface RoutingDecision {
 export function route(input: RouterInput): RoutingDecision | { skip: "reason"; reason: string } {
   const { eventName } = input;
 
+  // An explicit review names its PR (the action builds that PR from pr-number and the expected head), so
+  // it routes to the PR whatever event started the run. A workflow_run that completed CI carries no PR of
+  // its own; the event branches below would skip it and no review would ever run.
+  if (input.selectedMode === "review" && input.pr !== undefined) {
+    return {
+      task: {
+        mode: "review",
+        repo: input.repo,
+        prNumber: input.pr.number,
+        sha: input.pr.head.sha,
+        isFork: input.pr.head.repo.full_name !== input.repo,
+        headRepoFullName: input.pr.head.repo.full_name,
+        headBranch: input.pr.head.ref,
+      },
+      via: `explicit review of pull_request #${input.pr.number}`,
+    };
+  }
+
   if (eventName === "pull_request") {
     if (!input.pr) return { skip: "reason", reason: "pull_request event without PR payload" };
     if (input.pr.draft) return { skip: "reason", reason: "PR is a draft (waiting for ready_for_review)" };
