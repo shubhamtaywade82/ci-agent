@@ -18,14 +18,9 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { setFailed, setOutput, info } from "./actions-core.js";
+import { getInput as input, setFailed, setOutput, info } from "./actions-core.js";
 import { run } from "../../packages/cli/src/run.js";
 import { doctor, doctorVerdict } from "../../packages/cli/src/doctor.js";
-
-function input(name: string, fallback = ""): string {
-  const v = process.env[`INPUT_${name.toUpperCase().replace(/-/g, "_")}`] ?? "";
-  return v === "" ? fallback : v;
-}
 
 async function main(): Promise<void> {
   const mode = input("mode", "auto");
@@ -108,6 +103,8 @@ async function main(): Promise<void> {
       setOutput("mode", result.mode);
       setOutput("outcome", result.outcome);
       if (result.reason) setOutput("reason", result.reason);
+      // A skip is a legitimate outcome, but it must be visible in the run, not only in the audit trail.
+      if (result.outcome === "skipped") info(`::notice::ci-agent review skipped: ${result.reason ?? "no reason recorded"}`);
       if (result.exitCode !== 0) {
         setFailed(`ci-agent review: ${result.outcome}${result.reason ? ` — ${result.reason}` : ""} (exit ${result.exitCode})`);
       }
