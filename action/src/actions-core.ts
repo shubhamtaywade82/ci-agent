@@ -7,8 +7,24 @@
  * additional supply-chain surface.
  */
 
+/**
+ * Marks the step failed. The annotation alone does not fail a step: the runner fails it on a non-zero
+ * exit code, so the code is set here, as @actions/core does. Without it every refusal exits 0 and the
+ * job reports success.
+ */
 export function setFailed(message: string): void {
+  process.exitCode = 1;
   issueCommand("error", {}, message);
+}
+
+/**
+ * Reads an action input the way the runner exports it: spaces become underscores, the name is
+ * upper-cased, and hyphens are kept, so `pr-number` is read from INPUT_PR-NUMBER. Mapping hyphens to
+ * underscores reads a variable the runner never sets.
+ */
+export function getInput(name: string, fallback = ""): string {
+  const value = process.env[`INPUT_${name.replace(/ /g, "_").toUpperCase()}`] ?? "";
+  return value === "" ? fallback : value;
 }
 
 export function info(message: string): void {
