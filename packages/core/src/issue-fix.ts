@@ -81,10 +81,19 @@ export function neutraliseClosingKeywords(text: string): string {
   return text.replace(/\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi, "$1 issue #$2");
 }
 
-function selectTargetIssue(issues: readonly IssueSummaryRef[], requestedNumber?: number): IssueSummaryRef | undefined {
-  const openIssues = issues.filter((i) => !i.isPullRequest && i.state === "open");
-  if (requestedNumber !== undefined) return openIssues.find((i) => i.number === requestedNumber);
-  return [...openIssues].sort((a, b) => a.number - b.number)[0];
+/**
+ * The opt-in label is the human decision that lets the agent attempt a repair. An issue without it is never a
+ * target, on the explicit path or the automatic one; the automatic path picks from labelled issues only, so one
+ * unlabelled issue cannot block the queue.
+ */
+function selectTargetIssue(
+  issues: readonly IssueSummaryRef[],
+  optInLabel: string,
+  requestedNumber?: number,
+): IssueSummaryRef | undefined {
+  const eligible = issues.filter((i) => !i.isPullRequest && i.state === "open" && i.labels.includes(optInLabel));
+  if (requestedNumber !== undefined) return eligible.find((i) => i.number === requestedNumber);
+  return [...eligible].sort((a, b) => a.number - b.number)[0];
 }
 
 export async function runIssueFix(
@@ -105,8 +114,15 @@ export async function runIssueFix(
 
   const base = await host.getDefaultBranch();
   const issues = await host.listIssues();
-  const issue = selectTargetIssue(issues, input.issueNumber);
-  if (!issue) return skip(input.issueNumber !== undefined ? `issue #${input.issueNumber} not open/found` : "no open issues");
+  const optInLabel = manifest.modes.fix.optInLabel;
+  const issue = selectTargetIssue(issues, optInLabel, input.issueNumber);
+  if (!issue) {
+    return skip(
+      input.issueNumber !== undefined
+        ? `issue #${input.issueNumber} not open, not found, or lacks opt-in label ${optInLabel}`
+        : `no open issue carries opt-in label ${optInLabel}`,
+    );
+  }
 
   const comments = await host.listIssueComments(issue.number);
   const previous = countIssueAttempts(comments, issue.number);

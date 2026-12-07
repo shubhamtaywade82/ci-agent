@@ -99,9 +99,12 @@ export function route(input: RouterInput): RoutingDecision | { skip: "reason"; r
   }
 
   if (eventName === "schedule") {
+    // The action's fix-issue entrypoint also runs under a schedule event. Its explicit mode must win over the
+    // scan default, or a scheduled issue repair silently becomes a scan.
+    const mode: AgentMode = input.selectedMode === "fix-issue" ? "fix-issue" : "scan";
     return {
-      task: { mode: "scan", repo: input.repo, sha: input.defaultBranch, isFork: false },
-      via: "schedule → scan",
+      task: { mode, repo: input.repo, sha: input.defaultBranch, isFork: false },
+      via: `schedule → ${mode}`,
     };
   }
 
