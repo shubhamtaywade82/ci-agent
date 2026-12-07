@@ -140,7 +140,10 @@ export class OllamaCloudLlm implements LlmPort {
           : undefined,
     };
 
-    return { ...(parsed as object), __usage: usage } as T & { __usage?: LlmUsageInfo };
+    // Usage is metadata, not part of the model's payload. It is non-enumerable so the callers' schema validators
+    // (additionalProperties: false) never see it, while cost accounting can still read it.
+    const payload = Object.defineProperty({ ...(parsed as object) }, "__usage", { value: usage, enumerable: false });
+    return payload as T & { __usage?: LlmUsageInfo };
   }
 }
 
