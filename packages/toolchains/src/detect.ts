@@ -147,6 +147,20 @@ const REGISTRY: { id: PackageManagerFamily; signals: Signal[] }[] = [
     ],
   },
   {
+    // Gemfile.lock is required: without it bundler resolves versions at install time, which is not reproducible.
+    id: "ruby-bundler",
+    signals: [
+      {
+        files: ["Gemfile", "Gemfile.lock", "spec/spec_helper.rb"],
+        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bundle exec rspec"] },
+      },
+      {
+        files: ["Gemfile", "Gemfile.lock", "Rakefile"],
+        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bundle exec rake test"] },
+      },
+    ],
+  },
+  {
     id: "docker",
     signals: [
       {

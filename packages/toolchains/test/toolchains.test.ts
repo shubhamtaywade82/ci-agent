@@ -46,6 +46,27 @@ describe("detectToolchain", () => {
     expect(detectToolchain(snap(["src/App.csproj"]))!.adapter).toBe("dotnet");
   });
 
+  it("detects ruby-bundler from Gemfile + Gemfile.lock with an rspec or rake test entry point", () => {
+    const rspec = detectToolchain(snap(["Gemfile", "Gemfile.lock", "spec/spec_helper.rb", "app/models/a.rb"]))!;
+    expect(rspec.adapter).toBe("ruby-bundler");
+    expect(rspec.commands.install).toBe("bundle install --frozen");
+    expect(rspec.commands.verify).toContain("bundle exec rspec");
+    const minitest = detectToolchain(snap(["Gemfile", "Gemfile.lock", "Rakefile", "test/test_helper.rb"]))!;
+    expect(minitest.commands.verify).toContain("bundle exec rake test");
+  });
+
+  it("does not detect ruby-bundler without a lockfile (versions would float)", () => {
+    expect(detectToolchain(snap(["Gemfile", "spec/spec_helper.rb"]))).toBeNull();
+  });
+
+  it("resolves a Rails repo with a Dockerfile to ruby-bundler, not docker", () => {
+    expect(detectToolchain(snap(["Gemfile", "Gemfile.lock", "Rakefile", "Dockerfile"]))!.adapter).toBe("ruby-bundler");
+  });
+
+  it("keeps node precedence when a Gemfile sits beside a package-lock (mixed roots need manifest overrides)", () => {
+    expect(detectToolchain(snap(["Gemfile", "Gemfile.lock", "Rakefile", "package.json", "package-lock.json"]))!.adapter).toBe("node-npm");
+  });
+
   it("detects docker and terraform and make", () => {
     expect(detectToolchain(snap(["Dockerfile"]))!.adapter).toBe("docker");
     expect(detectToolchain(snap(["main.tf", "variables.tf"]))!.adapter).toBe("terraform");
