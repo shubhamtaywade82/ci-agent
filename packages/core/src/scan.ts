@@ -77,7 +77,6 @@ export async function runScan(
       system,
       user,
       maxInputTokens: manifest.modes.review.maxInputTokens,
-      maxOutputTokens: 3_000,
     });
   } catch (err) {
     await audit.append({
