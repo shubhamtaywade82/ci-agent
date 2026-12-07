@@ -51,6 +51,19 @@ describe("OllamaCloudLlm", () => {
     expect(() => new OllamaCloudLlm({ model: "beam" as string })).toThrow(/apiKey|api key/i);
   });
 
+  it("omits num_predict when no output cap is given, and sends it when one is", async () => {
+    const send = async (maxOutputTokens: number | undefined) => {
+      const { llm, fakeFetch } = makeLlm();
+      await llm.structured({ schema: SCHEMA, system: "s", user: "u", maxInputTokens: 500, maxOutputTokens });
+      const init = fakeFetch.mock.calls[0]![1] as RequestInit;
+      return (JSON.parse(init.body as string) as { options: Record<string, unknown> }).options;
+    };
+    const auto = await send(undefined);
+    expect("num_predict" in auto).toBe(false);
+    const capped = await send(100);
+    expect(capped.num_predict).toBe(100);
+  });
+
   it("fails closed without a model", () => {
     expect(
       () => new OllamaCloudLlm({ apiKey: "k", model: "" }),

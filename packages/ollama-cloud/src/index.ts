@@ -77,7 +77,7 @@ export class OllamaCloudLlm implements LlmPort {
     system: string;
     user: string;
     maxInputTokens: number;
-    maxOutputTokens: number;
+    maxOutputTokens?: number;
   }): Promise<T & { __usage?: LlmUsageInfo }> {
     // Input budget enforced in code, before the wire.
     const userTokens = estimateTokens(input.user);
@@ -108,7 +108,8 @@ export class OllamaCloudLlm implements LlmPort {
       options: {
         temperature: this.temperature,
         seed: this.seed,
-        num_predict: input.maxOutputTokens,
+        // Omitted, not zero: num_predict 0 would stop generation at once, so "auto" must leave the key out.
+        ...(input.maxOutputTokens === undefined ? {} : { num_predict: input.maxOutputTokens }),
       },
     });
 
