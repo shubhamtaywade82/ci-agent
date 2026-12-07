@@ -62,6 +62,16 @@ describe("runReview", () => {
     expect(audit.eventsOf("llm-reject").length).toBeGreaterThanOrEqual(1);
   });
 
+  it("accepts a valid payload whose usage is non-enumerable metadata, not a payload key", async () => {
+    const { host, audit, llm } = setup();
+    const payload = Object.defineProperty({ findings: [], summary: "clean" }, "__usage", {
+      value: { model: "gpt-oss:120b" },
+      enumerable: false,
+    });
+    llm.queue.push(payload);
+    await expect(runReview(PR, { host, llm, audit, manifest: testManifest() })).resolves.toMatchObject({ findings: 0 });
+  });
+
   it("fails closed when the LLM port throws", async () => {
     const { host, audit, llm } = setup();
     llm.error = new Error("boom");

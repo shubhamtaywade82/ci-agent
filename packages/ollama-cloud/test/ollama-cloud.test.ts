@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import { Ajv } from "ajv";
 import { OllamaCloudLlm, parseJsonLoose } from "../src/index.js";
 
 const SCHEMA = {
@@ -56,6 +57,14 @@ describe("OllamaCloudLlm", () => {
     } finally {
       if (saved !== undefined) process.env.OLLAMA_API_KEY = saved;
     }
+  });
+
+  it("keeps usage out of the payload keys, so a closed schema accepts the result and usage stays readable", async () => {
+    const { llm } = makeLlm();
+    const out = await llm.structured({ schema: SCHEMA, system: "s", user: "u", maxInputTokens: 500 });
+    expect(Object.keys(out)).toEqual(["verdict", "reason"]);
+    expect(new Ajv().validate(SCHEMA, out)).toBe(true);
+    expect(out.__usage?.promptTokens).toBe(120);
   });
 
   it("omits num_predict when no output cap is given, and sends it when one is", async () => {
