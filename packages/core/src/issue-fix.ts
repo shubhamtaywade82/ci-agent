@@ -174,7 +174,6 @@ export async function runIssueFix(
       system,
       user,
       maxInputTokens: manifest.modes.review.maxInputTokens,
-      maxOutputTokens: 4_000,
     });
     if (!validateProposal(raw)) {
       await finishComment("failed", "Proposal rejected: invalid schema.");

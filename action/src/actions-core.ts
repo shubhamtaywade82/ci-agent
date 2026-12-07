@@ -7,6 +7,9 @@
  * additional supply-chain surface.
  */
 
+import { appendFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+
 /**
  * Marks the step failed. The annotation alone does not fail a step: the runner fails it on a non-zero
  * exit code, so the code is set here, as @actions/core does. Without it every refusal exits 0 and the
@@ -31,8 +34,16 @@ export function info(message: string): void {
   process.stdout.write(`${message}\n`);
 }
 
+/**
+ * Writes a step output to the runner's output file. The `::set-output` command is deprecated and GitHub
+ * has announced it will be disabled, so it is not used. A random delimiter keeps multi-line values
+ * (the verdict reason) intact. Outside a runner there is no output file and the value is dropped.
+ */
 export function setOutput(name: string, value: string): void {
-  issueCommand("set-output", { name }, value);
+  const file = process.env.GITHUB_OUTPUT;
+  if (!file) return;
+  const delimiter = `ghadelim_${randomUUID()}`;
+  appendFileSync(file, `${name}<<${delimiter}\n${value}\n${delimiter}\n`);
 }
 
 function issueCommand(command: string, properties: Record<string, string>, message: string): void {

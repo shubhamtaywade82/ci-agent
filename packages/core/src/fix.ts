@@ -194,7 +194,6 @@ export async function runFix(
       system,
       user: redactSecrets(user),
       maxInputTokens: 24_000,
-      maxOutputTokens: 4_000,
     });
   } catch (err) {
     await audit.append(auditEv(repoOf(input), mode, task, "llm-reject", {
