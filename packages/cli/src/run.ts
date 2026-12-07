@@ -35,6 +35,7 @@ import {
 } from "@nemesis-oss/ci-agent-core";
 import type { AgentManifest, LlmPort, RepoHost, CiProvider, AuditStore, ReviewRequest } from "@nemesis-oss/ci-agent-core";
 import { composeEvent, loadPayload, parseRepo, readGithubEnv } from "./env.js";
+import { resolveModel, type EnvLike } from "./model-env.js";
 
 /** Permission levels that may trigger the advisory pipeline by comment. */
 const WRITE_ROLES = new Set(["admin", "maintain", "write"]);
@@ -65,7 +66,9 @@ export interface RunResult {
 
 export async function run(opts: RunOptions = {}): Promise<RunResult> {
   const say = opts.stdout ?? ((l: string) => console.log(l));
-  const env = readGithubEnv(opts.env ?? process.env);
+  // The caller's env is the source of truth: the action passes its own env object, not process.env.
+  const source: EnvLike = opts.env ?? process.env;
+  const env = readGithubEnv(source);
   const payload = opts.overrides?.payload
     ? (JSON.parse(opts.overrides.payload) as Awaited<ReturnType<typeof loadPayload>>)
     : await loadPayload(env.payloadPath);
@@ -90,7 +93,7 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
     }
   }
 
-  if (process.env.CI_AGENT_VALIDATE_ONLY === "1") {
+  if (source.CI_AGENT_VALIDATE_ONLY === "1") {
     say("Nemesis CI Agent configuration is valid.");
     return { exitCode: 0, mode: "validate", outcome: "valid" };
   }
@@ -168,9 +171,9 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
     llm =
       opts.overrides?.llm ??
       new OllamaCloudLlm({
-        host: process.env[manifest.llm.hostEnv],
-        apiKey: process.env[manifest.llm.apiKeyEnv],
-        model: process.env[manifest.llm.modelEnv] ?? "",
+        host: source[manifest.llm.hostEnv],
+        apiKey: source[manifest.llm.apiKeyEnv],
+        model: resolveModel(source, manifest.llm.modelEnv, task.mode),
       });
   } catch (err) {
     say(`::error::${String(err)}`);
