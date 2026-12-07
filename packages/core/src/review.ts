@@ -237,11 +237,13 @@ export async function runReview(
     }
 
     if (!validateReview(raw)) {
+      // The validator's messages name the schema path only (never the model's text), so the job log can say why.
+      const errors = ajv.errorsText(validateReview.errors);
       await auditAppend(audit, repo, mode, task, "llm-reject", {
         outcome: "failed",
-        detail: { chunk: chunk.path, errors: ajv.errorsText(validateReview.errors) },
+        detail: { chunk: chunk.path, errors },
       });
-      throw new Error(`fail-closed: chunk ${chunk.path} failed schema validation`);
+      throw new Error(`fail-closed: chunk ${chunk.path} failed schema validation: ${errors}`);
     }
     const result = raw as ReviewResult;
     await auditAppend(audit, repo, mode, task, "llm-response", {
