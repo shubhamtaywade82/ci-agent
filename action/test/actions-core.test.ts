@@ -1,10 +1,12 @@
 // The action core's input reader and failure contract. Input names follow the runner's export
 // convention (INPUT_PR-NUMBER, not INPUT_PR_NUMBER). A failed step must exit non-zero, not only annotate.
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getInput, setFailed } from "../src/actions-core.js";
+import { getInput, setFailed, setOutput } from "../src/actions-core.js";
 
 const CORE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "actions-core.ts");
 const VARIABLES = ["INPUT_PR-NUMBER", "INPUT_PR_NUMBER", "INPUT_EMPTY"];
@@ -50,5 +52,27 @@ describe("setFailed", () => {
     );
     expect(child.status).toBe(1);
     expect(child.stdout).toContain("::error::refused");
+  });
+});
+
+describe("setOutput", () => {
+  it("appends a delimited value to the runner's output file, keeping multi-line text", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gh-output-"));
+    process.env.GITHUB_OUTPUT = path.join(dir, "out");
+    try {
+      setOutput("reason", "line one\nline two");
+      const written = readFileSync(process.env.GITHUB_OUTPUT, "utf8");
+      expect(written).toMatch(/^reason<<ghadelim_[0-9a-f-]+\nline one\nline two\nghadelim_[0-9a-f-]+\n$/);
+    } finally {
+      delete process.env.GITHUB_OUTPUT;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prints no deprecated ::set-output command, and does nothing without an output file", () => {
+    delete process.env.GITHUB_OUTPUT;
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    setOutput("verdict", "pass");
+    expect(write).not.toHaveBeenCalled();
   });
 });
