@@ -1,22 +1,13 @@
+# THROWAWAY npm OIDC probe. Not for merge. Same reusable-workflow position as the real publish.yml,
+# so the OIDC job_workflow_ref matches the real chain. Prints claims and npm's exchange verdict only.
+# It never prints a token and never publishes.
 name: Publish
-
-# Called by release-please.yml only. That file must be the trusted-publisher
-# entry on npmjs.com for every package, because trusted publishing validates
-# the calling workflow. Publishes with npm trusted publishing (OIDC): no npm
-# token is stored or used, and provenance attestations come from the same
-# OIDC identity. Manual runs go through release-please.yml's workflow_dispatch.
-#
-# Two jobs, so the OIDC token is never in a job that runs repository code:
-#   verify  - no id-token. Installs, runs the full release gate, packs each workspace in
-#             dependency order, and checksums the tarballs and the ORDER manifest.
-#   publish - id-token only. Downloads the artifact, checks the checksums, and publishes the
-#             exact tarballs in ORDER with --ignore-scripts. It checks out nothing and installs nothing.
 
 on:
   workflow_call:
     inputs:
       tag:
-        description: "npm dist-tag to publish under"
+        description: "unused by the probe"
         required: false
         type: string
         default: "latest"
@@ -25,126 +16,23 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # No id-token here: this job runs the repository's install, gates, and build.
+    timeout-minutes: 10
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-
-      # Full release gate, run once; the tarballs below are what gets published.
-      - name: Verify quality, build and tarball contents
-        run: npm run verify:release
-
-      - name: Pin npm for consistent packing
-        run: npm install -g npm@^11.21.0
-
-      - name: Pack workspaces in dependency order
-        # Dependency order: core first, cli last. ORDER records file, name and version per line,
-        # and it is covered by the checksum, so the publish job cannot be given a different order.
-        run: |
-          set -euo pipefail
-          mkdir -p release-artifacts
-          : > release-artifacts/ORDER
-          pkgs=(core ollama-cloud github toolchains cli)
-          for pkg in "${pkgs[@]}"; do
-            json="$(npm pack -w "packages/$pkg" --pack-destination release-artifacts --ignore-scripts --json)"
-            line="$(printf '%s' "$json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const [p]=JSON.parse(s);process.stdout.write([p.filename,p.name,p.version].join(' ')+'\n')})")"
-            # Command substitution strips the trailing newline, so one is added here. Without it, every
-            # entry runs into the next and the publish loop reads no complete lines.
-            printf '%s\n' "$line" >> release-artifacts/ORDER
-          done
-          # Fail closed unless ORDER has exactly one line per workspace.
-          lines="$(wc -l < release-artifacts/ORDER)"
-          if [ "$lines" -ne "${#pkgs[@]}" ]; then
-            echo "::error::ORDER has $lines lines, expected ${#pkgs[@]}. Refusing to publish."
-            exit 1
-          fi
-          cat release-artifacts/ORDER
-
-      - name: Checksum tarballs and the ORDER manifest
-        run: |
-          set -euo pipefail
-          cd release-artifacts
-          shopt -s nullglob
-          tarballs=(*.tgz)
-          if [ "${#tarballs[@]}" -eq 0 ]; then
-            echo "::error::nothing was packed; refusing to publish"
-            exit 1
-          fi
-          sha256sum "${tarballs[@]}" ORDER > SHA256SUMS
-
-      - name: Upload verified tarballs
-        uses: actions/upload-artifact@v7
-        with:
-          name: npm-release-packages
-          path: release-artifacts/
-          if-no-files-found: error
-          retention-days: 1
-
-  publish:
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      # OIDC token for npm trusted publishing (also drives provenance).
       id-token: write
     steps:
-      # No checkout and no install in this job: it handles only the verified tarballs.
-      - name: Download verified tarballs
-        uses: actions/download-artifact@v8
-        with:
-          name: npm-release-packages
-          path: release-artifacts
-
-      - name: Verify checksums
-        working-directory: release-artifacts
-        run: sha256sum --check SHA256SUMS
-
-      # No registry-url: setup-node's .npmrc placeholder would shadow the OIDC credential.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-
-      - name: Pin npm for trusted publishing
-        run: npm install -g npm@^11.21.0
-
-      - name: Validate dist-tag
-        env:
-          NPM_DIST_TAG: ${{ inputs.tag || 'latest' }}
+      - name: Print OIDC claims and npm's exchange verdict per package
         run: |
-          set -euo pipefail
-          if [[ ! "$NPM_DIST_TAG" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
-            echo "::error::Invalid npm dist-tag '$NPM_DIST_TAG'. Refusing to publish."
-            exit 1
-          fi
-
-      - name: Publish the verified tarballs in order (trusted publishing)
-        working-directory: release-artifacts
-        env:
-          NPM_DIST_TAG: ${{ inputs.tag || 'latest' }}
-        run: |
-          set -euo pipefail
-          # Re-running is safe: a version already on npm is skipped instead of failing E409.
-          # npm view exits non-zero for a version that does not exist, so only an existing version is skipped.
-          # ORDER is read on fd 3 so no command inside the loop can consume its lines from stdin.
-          while read -r file name version <&3; do
-            [ -n "$file" ] || continue
-            if npm view "$name@$version" version >/dev/null 2>&1; then
-              echo "skip $name@$version (already published)"
-              continue
-            fi
-            npm publish "./$file" --access public --provenance --tag "$NPM_DIST_TAG" --ignore-scripts
-          done 3< ORDER
+          set -uo pipefail
+          OIDC=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).value))')
+          echo "::add-mask::$OIDC"
+          node -e 'const p=JSON.parse(Buffer.from(process.argv[1].split(".")[1],"base64url").toString()); for (const k of ["iss","aud","sub","repository","repository_owner","workflow","workflow_ref","job_workflow_ref","ref","event_name","environment","runner_environment"]) console.log(k+"="+JSON.stringify(p[k]??"(absent)"))' "$OIDC"
+          for pkg in ci-agent ci-agent-core ci-agent-github ci-agent-ollama-cloud ci-agent-toolchains; do
+            ENC=$(node -p "encodeURIComponent('@nemesis-oss/$pkg')")
+            CODE=$(curl -s -o /tmp/exchange.json -w '%{http_code}' -X POST -H "Authorization: Bearer $OIDC" "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/$ENC")
+            echo "exchange @nemesis-oss/$pkg -> HTTP $CODE"
+            node -e 'const j=JSON.parse(require("fs").readFileSync("/tmp/exchange.json","utf8")); if (j.token) j.token="<redacted>"; console.log(JSON.stringify(j).slice(0,600))' 2>/dev/null || { sed -E 's/"token"[^,}]*/"token":"<redacted>"/g' /tmp/exchange.json | head -c 600; echo; }
+          done
+          exit 0
