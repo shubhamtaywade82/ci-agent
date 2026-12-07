@@ -99,4 +99,4 @@ jobs:
           tag="ci-agent-v${version}"
           # --clobber replaces assets left by an earlier run of the same version.
           gh release upload "$tag" ./*.tgz SHA256SUMS ORDER --clobber --repo "$GITHUB_REPOSITORY"
-          echo "attached $(ls ./*.tgz | wc -l) tarballs to $tag"
+          echo "attached $(find . -maxdepth 1 -name '*.tgz' | wc -l) tarballs to $tag"
