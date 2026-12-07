@@ -12,6 +12,7 @@ import { parse as parseYaml } from "yaml";
 import { parseManifest, DEFAULT_MANIFEST } from "@nemesis-oss/ci-agent-core";
 import { probeOllamaCloud } from "@nemesis-oss/ci-agent-ollama-cloud";
 import { readFile } from "node:fs/promises";
+import { resolveModel } from "./model-env.js";
 
 export interface DoctorCheck {
   id: string;
@@ -64,12 +65,15 @@ export async function doctor(
     detail: host === "https://ollama.com" ? "default cloud endpoint" : `custom endpoint ${host} — verify it is a cloud endpoint, not a local daemon`,
   });
 
-  const model = env.OLLAMA_MODEL;
+  // The canary and the review path share the review tag: OLLAMA_MODEL_REVIEW, else OLLAMA_MODEL.
+  const model = resolveModel(env, "OLLAMA_MODEL", "review");
   checks.push({
     id: "ollama-model",
-    title: "OLLAMA_MODEL",
+    title: "OLLAMA_MODEL_REVIEW / OLLAMA_MODEL",
     status: model ? "pass" : "fail",
-    detail: model ? `"${model}" (pin via repository Variables, not in code)` : "missing — pin the model tag via vars.OLLAMA_MODEL",
+    detail: model
+      ? `"${model}" (pin via repository Variables, not in code)`
+      : "missing — pin the model tag via vars.OLLAMA_MODEL_REVIEW (or vars.OLLAMA_MODEL)",
   });
 
   // D3: GitHub auth

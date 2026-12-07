@@ -88,6 +88,18 @@ describe("readGithubEnv / composeEvent", () => {
 });
 
 describe("run — exit-code contract", () => {
+  it("validate mode reads the caller's env, so it returns before routing needs a token", async () => {
+    // The action passes CI_AGENT_VALIDATE_ONLY in its own env object, not in process.env.
+    const configPath = await writeManifest("version: 1\n");
+    const r = await run({
+      env: { CI_AGENT_VALIDATE_ONLY: "1", GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "acme/widget" },
+      configPath,
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.mode).toBe("validate");
+    expect(r.outcome).toBe("valid");
+  });
+
   it("exit 2 on invalid manifest (never silently ignored)", async () => {
     const configPath = await writeManifest("version: 1\nmodes: [not-an-object\n");
     // make it a YAML type error

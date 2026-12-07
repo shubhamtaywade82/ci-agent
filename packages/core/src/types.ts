@@ -349,7 +349,7 @@ export interface LlmPort {
     system: string;
     user: string;
     maxInputTokens: number;
-    maxOutputTokens: number;
+    maxOutputTokens?: number; // omitted: the provider decides the length; the schema bounds the result
   }): Promise<T & { __usage?: LlmUsageInfo }>;
 }
 

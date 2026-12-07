@@ -226,7 +226,6 @@ export async function runReview(
         system,
         user: redactSecrets(user),
         maxInputTokens: manifest.modes.review.maxInputTokens,
-        maxOutputTokens: 2_000,
       });
     } catch (err) {
       // Fail-closed: abort the whole review, audit the failure.
