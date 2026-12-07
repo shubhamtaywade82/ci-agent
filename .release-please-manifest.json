@@ -1,7 +1,7 @@
 {
-  "packages/core": "0.4.3",
-  "packages/ollama-cloud": "0.4.3",
-  "packages/github": "0.4.3",
-  "packages/toolchains": "0.4.3",
-  "packages/cli": "0.4.3"
+  "packages/core": "0.4.4",
+  "packages/ollama-cloud": "0.4.4",
+  "packages/github": "0.4.4",
+  "packages/toolchains": "0.4.4",
+  "packages/cli": "0.4.4"
 }
