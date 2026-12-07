@@ -168,8 +168,10 @@ describe("parity row 13 — bounded issue repair", () => {
       rationale: "Use + instead of -",
     });
     const audit = new InMemoryAudit();
+    // A fix PR consults the cloud LLM, so the repository owner's opt-in is explicit here.
     const manifest: AgentManifest = {
       ...DEFAULT_MANIFEST,
+      dataPolicy: { ...DEFAULT_MANIFEST.dataPolicy, sendSourceToCloud: true },
       policy: { ...DEFAULT_MANIFEST.policy, allowPaths: ["src/**"] },
     };
 

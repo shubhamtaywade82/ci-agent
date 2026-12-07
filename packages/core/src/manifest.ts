@@ -146,7 +146,8 @@ export const DEFAULT_MANIFEST: AgentManifest = {
   },
   dataPolicy: {
     classification: "internal",
-    sendSourceToCloud: true,
+    // Source sharing is off until a repository owner opts in (matches `ci-agent init`).
+    sendSourceToCloud: false,
     redactPaths: ["**/.env*", "**/*secret*", "**/credentials*"],
   },
   llm: {
