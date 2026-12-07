@@ -89,7 +89,8 @@ export async function probeOllamaCloud(opts: ProbeOptions): Promise<ProbeResult>
           content: 'Reply with {"status":"ok","reply":"canary ok"}.',
         },
       ],
-      options: { temperature: 0, seed: 42, num_predict: 120 },
+      // No num_predict: a reasoning model spends a small cap on thinking and returns empty content.
+      options: { temperature: 0, seed: 42 },
     });
     const text = res?.message?.content ?? "";
     const parsed: unknown = JSON.parse(text.trim());
