@@ -48,7 +48,14 @@ function makeLlm(over: Record<string, unknown> = {}) {
 
 describe("OllamaCloudLlm", () => {
   it("fails closed without an api key", () => {
-    expect(() => new OllamaCloudLlm({ model: "beam" as string })).toThrow(/apiKey|api key/i);
+    // Clear the env fallback so the test does not pass when the developer's shell exports a key.
+    const saved = process.env.OLLAMA_API_KEY;
+    try {
+      delete process.env.OLLAMA_API_KEY;
+      expect(() => new OllamaCloudLlm({ model: "beam" as string })).toThrow(/apiKey|api key/i);
+    } finally {
+      if (saved !== undefined) process.env.OLLAMA_API_KEY = saved;
+    }
   });
 
   it("omits num_predict when no output cap is given, and sends it when one is", async () => {

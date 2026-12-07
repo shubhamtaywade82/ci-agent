@@ -83,9 +83,16 @@ policy:
 
   it("treats missing secrets as warnings, not failures", async () => {
     await writeFile(join(cwd, ".nemesis/ci-agent.yml"), VALID);
-    const r = await validateManifestFile({ cwd });
-    expect(r.ok).toBe(true);
-    expect(r.warnings.some((w) => w.includes("OLLAMA_API_KEY"))).toBe(true);
+    // The test asserts the key is absent, so it must not inherit a key from the developer's shell.
+    const saved = process.env.OLLAMA_API_KEY;
+    try {
+      delete process.env.OLLAMA_API_KEY;
+      const r = await validateManifestFile({ cwd });
+      expect(r.ok).toBe(true);
+      expect(r.warnings.some((w) => w.includes("OLLAMA_API_KEY"))).toBe(true);
+    } finally {
+      if (saved !== undefined) process.env.OLLAMA_API_KEY = saved;
+    }
   });
 
   it("names each mode with no model tag, and counts a per-mode tag as pinned", async () => {

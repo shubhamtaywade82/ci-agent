@@ -55,7 +55,9 @@ describe("runReview", () => {
   it("fails closed when the LLM payload violates the schema", async () => {
     const { host, audit, llm } = setup();
     llm.queue.push({ nonsense: true });
-    await expect(runReview(PR, { host, llm, audit, manifest: testManifest() })).rejects.toThrow(/fail-closed/);
+    await expect(runReview(PR, { host, llm, audit, manifest: testManifest() })).rejects.toThrow(
+      /fail-closed: chunk .* failed schema validation: \S/,
+    );
     expect(host.reviews).toHaveLength(0); // nothing posted
     expect(audit.eventsOf("llm-reject").length).toBeGreaterThanOrEqual(1);
   });
