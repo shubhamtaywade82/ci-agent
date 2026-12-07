@@ -88,6 +88,26 @@ policy:
     expect(r.warnings.some((w) => w.includes("OLLAMA_API_KEY"))).toBe(true);
   });
 
+  it("names each mode with no model tag, and counts a per-mode tag as pinned", async () => {
+    await writeFile(join(cwd, ".nemesis/ci-agent.yml"), VALID);
+    const keys = ["OLLAMA_MODEL", "OLLAMA_MODEL_REVIEW", "OLLAMA_MODEL_FIX", "OLLAMA_MODEL_SCAN"] as const;
+    const saved = keys.map((k) => [k, process.env[k]] as const);
+    try {
+      for (const k of keys) delete process.env[k];
+      process.env.OLLAMA_MODEL_REVIEW = "gpt-oss:120b";
+      const r = await validateManifestFile({ cwd });
+      const modelWarnings = r.warnings.filter((w) => w.startsWith("no model tag"));
+      expect(modelWarnings).toEqual([
+        "no model tag for fix, scan: set OLLAMA_MODEL or the per-mode variable (OLLAMA_MODEL_REVIEW / _FIX / _SCAN)",
+      ]);
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
   it("warns when verify commands are empty (fix mode cannot verify)", async () => {
     await writeFile(
       join(cwd, ".nemesis/ci-agent.yml"),

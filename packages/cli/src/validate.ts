@@ -12,6 +12,7 @@ import { readFile } from "node:fs/promises";
 import { parse as parseYaml } from "yaml";
 import { parseManifest } from "@nemesis-oss/ci-agent-core";
 import type { AgentManifest } from "@nemesis-oss/ci-agent-core";
+import { resolveModel } from "./model-env.js";
 
 export interface ValidateOptions {
   cwd?: string;
@@ -78,9 +79,14 @@ export async function validateManifestFile(opts: ValidateOptions = {}): Promise<
       `${manifest.llm.apiKeyEnv} is not set in this environment — model-backed modes will fail-closed until the secret is configured`,
     );
   }
-  if (!env[manifest.llm.modelEnv]) {
+  // Per-mode tags count too: the action exports OLLAMA_MODEL_REVIEW/_FIX/_SCAN, so checking only the
+  // default variable warned about a model the run actually uses.
+  const unpinned = (["review", "fix", "scan"] as const).filter(
+    (mode) => resolveModel(env, manifest.llm.modelEnv, mode) === "",
+  );
+  if (unpinned.length > 0) {
     result.warnings.push(
-      `${manifest.llm.modelEnv} is not set — pin the model tag via a repository variable before review/fix/scan`,
+      `no model tag for ${unpinned.join(", ")}: set ${manifest.llm.modelEnv} or the per-mode variable (OLLAMA_MODEL_REVIEW / _FIX / _SCAN)`,
     );
   }
   if (!manifest.toolchain.commands.verify || manifest.toolchain.commands.verify.length === 0) {
