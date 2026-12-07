@@ -17,5 +17,5 @@ behavior. Validation rejects: `autoMerge: true`, `proprietary` +
 | modes.fix.minConfidence | medium | `low` proposals become comment-only |
 | modes.scan.autonomy | issue | issues only by default |
 | policy.allowPaths / denyPaths | src/tests/docs vs .github/locks/.env | glob grammar: `**` dirs, `*` segment, `?` char |
-| dataPolicy.sendSourceToCloud | true | false + proprietary blocks LLM consultation |
+| dataPolicy.sendSourceToCloud | false | false blocks LLM consultation; `true` needs repository-owner approval |
 | audit.format | jsonl | append-only, sanitized of token shapes |
