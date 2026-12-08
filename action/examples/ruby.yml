@@ -32,7 +32,7 @@ modes:
 policy:
   autoMerge: false
   requireHumanApproval: true
-  allowPaths: ["lib/**", "app/**", "spec/**", "docs/**"]
+  allowPaths: ["lib/**", "app/**", "spec/**", "test/**", "docs/**"]
   denyPaths: [".github/**", "**/Gemfile.lock", "**/*.lock", "**/.env*", "**/*secret*", "**/migrations/**"]
 dataPolicy:
   classification: internal

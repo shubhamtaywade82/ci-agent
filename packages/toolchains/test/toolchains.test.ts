@@ -67,6 +67,22 @@ describe("detectToolchain", () => {
     expect(detectToolchain(snap(["Gemfile", "Gemfile.lock", "Rakefile", "package.json", "package-lock.json"]))!.adapter).toBe("node-npm");
   });
 
+  it("prefers ruby-bundler for Rails apps (config/routes.rb) even when a JS lockfile exists", () => {
+    const rspecRails = detectToolchain(
+      snap(["Gemfile", "Gemfile.lock", "config/routes.rb", "spec/spec_helper.rb", ".rubocop.yml", "package.json", "package-lock.json"]),
+    )!;
+    expect(rspecRails.adapter).toBe("ruby-bundler");
+    expect(rspecRails.commands.verify).toEqual(["bundle install --frozen", "bundle exec rspec"]);
+    expect(rspecRails.commands.lint).toBe("bundle exec rubocop");
+
+    const minitestRails = detectToolchain(
+      snap(["Gemfile", "Gemfile.lock", "config/routes.rb", "test/test_helper.rb", "package.json", "pnpm-lock.yaml"]),
+    )!;
+    expect(minitestRails.adapter).toBe("ruby-bundler");
+    expect(minitestRails.commands.verify).toEqual(["bundle install --frozen", "bin/rails test"]);
+    expect(minitestRails.commands.lint).toBeUndefined();
+  });
+
   it("detects docker and terraform and make", () => {
     expect(detectToolchain(snap(["Dockerfile"]))!.adapter).toBe("docker");
     expect(detectToolchain(snap(["main.tf", "variables.tf"]))!.adapter).toBe("terraform");
