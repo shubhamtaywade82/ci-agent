@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { renderInlineComment } from "../src/review-body.js";
 import { runReview, MARKER, parseLedger, chunkDiff, buildAnchors, filterReviewableFiles } from "../src/review.js";
 import { FakeLlm, FakeRepoHost, InMemoryAudit, PR, SAMPLE_DIFF, testManifest } from "./fakes.js";
 
@@ -243,5 +244,44 @@ describe("coverage reporting on quiet reviews", () => {
     expect(body).toContain("no reviewable files");
     expect(body).toContain("Not reviewed");
     expect(body).toContain("fingerprints: aaa,bbb");
+  });
+});
+
+describe("chunkDiff ranking and truncation", () => {
+  const fileDiff = (path: string, lines: number) =>
+    `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1,${lines} @@\n` +
+    Array.from({ length: lines }, (_, i) => `+line ${i}`).join("\n") +
+    "\n";
+
+  it("keeps source files ahead of docs when the cap drops files", () => {
+    const diff = fileDiff("docs/a.md", 3) + fileDiff("src/z.ts", 3);
+    const { chunks, skipped } = chunkDiff(diff, 1);
+    expect(chunks.map((c) => c.path)).toEqual(["src/z.ts"]);
+    expect(skipped).toEqual(["docs/a.md (over maxChunks budget)"]);
+  });
+
+  it("puts docs first for a documentation review", () => {
+    const diff = fileDiff("docs/a.md", 3) + fileDiff("src/z.ts", 3);
+    const { chunks } = chunkDiff(diff, 1, 5_000, "documentation");
+    expect(chunks.map((c) => c.path)).toEqual(["docs/a.md"]);
+  });
+
+  it("truncates an oversized file instead of skipping it", () => {
+    const { chunks, skipped } = chunkDiff(fileDiff("src/big.ts", 5_000), 6, 500);
+    expect(skipped).toEqual([]);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.content).toContain("[diff truncated");
+    expect(chunks[0]!.content.length).toBeLessThan(2_300);
+  });
+});
+
+describe("renderInlineComment", () => {
+  it("renders severity, title, message and suggestion", () => {
+    const body = renderInlineComment({ path: "a.ts", line: 1, severity: "major", title: "Unguarded spread", message: "limitations may be undefined", suggestion: "default to []" });
+    expect(body).toBe("**major** · Unguarded spread\n\nlimitations may be undefined\n\n_Suggestion:_ default to []");
+  });
+
+  it("falls back to severity and message without a title", () => {
+    expect(renderInlineComment({ path: "a.ts", line: 1, severity: "minor", message: "m" })).toBe("**minor**\n\nm");
   });
 });

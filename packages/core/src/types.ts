@@ -76,6 +76,8 @@ export interface ReviewFinding {
   endLine?: number;
   severity: Severity;
   message: string;
+  title?: string;
+  suggestion?: string;
 }
 
 export interface ReviewResult {
