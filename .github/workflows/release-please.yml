@@ -14,6 +14,9 @@
 #
 # Manual publish: workflow_dispatch publishes the current main without
 # creating a release (used for the very first 0.1.0 publish).
+#
+# attach-assets attaches the verified tarballs and SHA256SUMS to the release after the publish
+# attempt, whatever its outcome, so the release carries the packages verify built.
 
 name: Release Please
 
@@ -48,8 +51,11 @@ jobs:
 
   publish:
     needs: release-please
+    # Publish only from main. Without the ref check, a workflow_dispatch from any
+    # branch publishes that branch's code under the trusted publisher identity.
     if: >-
-      always() && !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
       (needs.release-please.result == 'success' && needs.release-please.outputs.releases_created == 'true'))
     uses: ./.github/workflows/publish.yml
     with:
@@ -57,3 +63,43 @@ jobs:
     permissions:
       contents: read
       id-token: write
+
+  # Holds contents: write and no id-token, so the npm credential never reaches it. It checks out no
+  # repository code: it only downloads the verified artifact from this run and uploads it.
+  attach-assets:
+    needs: [release-please, publish]
+    if: >-
+      always() && (github.event_name == 'workflow_dispatch' ||
+      needs.release-please.outputs.releases_created == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download verified tarballs
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-release-packages
+          path: release-artifacts
+
+      - name: Verify checksums
+        working-directory: release-artifacts
+        run: sha256sum --check SHA256SUMS
+
+      - name: Attach tarballs and checksums to the release
+        working-directory: release-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # ORDER holds "file name version" per package. The cli package (@nemesis-oss/ci-agent) names the release.
+          version="$(awk '$2 == "@nemesis-oss/ci-agent" { print $3 }' ORDER)"
+          if [ -z "$version" ]; then
+            echo "::error::no @nemesis-oss/ci-agent version in ORDER. Refusing to attach."
+            exit 1
+          fi
+          tag="ci-agent-v${version}"
+          # --clobber replaces assets left by an earlier run of the same version.
+          gh release upload "$tag" ./*.tgz SHA256SUMS ORDER --clobber --repo "$GITHUB_REPOSITORY"
+          echo "attached $(find . -maxdepth 1 -name '*.tgz' | wc -l) tarballs to $tag"

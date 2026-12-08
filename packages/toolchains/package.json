@@ -1,7 +1,7 @@
 {
   "name": "@nemesis-oss/ci-agent-toolchains",
-  "version": "0.4.3",
-  "description": "Project discovery: toolchain detection registry (npm/pnpm/yarn/bun/uv/poetry/pip/go/cargo/maven/gradle/dotnet/docker/terraform/make) and report parsers.",
+  "version": "0.4.5",
+  "description": "Project discovery: toolchain detection registry (npm/pnpm/yarn/bun/uv/poetry/pip/go/cargo/maven/gradle/dotnet/ruby-bundler/docker/terraform/make) and report parsers.",
   "type": "module",
   "license": "MIT",
   "main": "./dist/index.js",
@@ -19,7 +19,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@nemesis-oss/ci-agent-core": "^0.4.3",
+    "@nemesis-oss/ci-agent-core": "^0.4.5",
     "fast-xml-parser": "^5.0.0"
   },
   "files": [

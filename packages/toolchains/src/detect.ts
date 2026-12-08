@@ -27,6 +27,24 @@ interface Signal {
 
 const REGISTRY: { id: PackageManagerFamily; signals: Signal[] }[] = [
   {
+    // A Rails app (config/routes.rb + Gemfile.lock) keeps Ruby precedence even when a frontend JS lockfile exists.
+    id: "ruby-bundler",
+    signals: [
+      {
+        files: ["Gemfile", "Gemfile.lock", "config/routes.rb", "spec/spec_helper.rb"],
+        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bundle exec rspec"] },
+      },
+      {
+        files: ["Gemfile", "Gemfile.lock", "config/routes.rb", "test/test_helper.rb"],
+        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bin/rails test"] },
+      },
+      {
+        files: ["Gemfile", "Gemfile.lock", "config/routes.rb", "Rakefile"],
+        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bundle exec rake test"] },
+      },
+    ],
+  },
+  {
     id: "node-npm",
     signals: [
       {
@@ -216,9 +234,13 @@ export function detectToolchain(repo: RepoSnapshot): ProjectProfile | null {
         family.id === "node-npm" || family.id === "node-pnpm" || family.id === "node-yarn"
           ? npmPackageRoots(repo.paths)
           : ["."];
+      const commands =
+        family.id === "ruby-bundler" && pathSet.has(".rubocop.yml")
+          ? { ...signal.commands, lint: "bundle exec rubocop" }
+          : signal.commands;
       return {
         adapter: family.id,
-        commands: signal.commands,
+        commands,
         packageRoots,
       };
     }

@@ -80,6 +80,29 @@ describe("initManifest — detection", () => {
     const doc = parseYaml(r.manifestText);
     expect(doc.project.monorepo).toBe(true);
   });
+
+  it("detects Rails apps with frontend JS lockfiles and sets Rails allowPaths", async () => {
+    await writeFile(join(cwd, "Gemfile"), "source 'https://rubygems.org'\n");
+    await writeFile(join(cwd, "Gemfile.lock"), "");
+    await writeFile(join(cwd, "package.json"), "{}\n");
+    await writeFile(join(cwd, "package-lock.json"), "{}\n");
+    await writeFile(join(cwd, ".rubocop.yml"), "");
+    await mkdir(join(cwd, "config"), { recursive: true });
+    await writeFile(join(cwd, "config/routes.rb"), "Rails.application.routes.draw {}\n");
+    await mkdir(join(cwd, "spec"), { recursive: true });
+    await writeFile(join(cwd, "spec/spec_helper.rb"), "");
+    const r = await initManifest({ cwd, stdout: true });
+    expect(r.ok).toBe(true);
+    expect(r.detectedAdapter).toBe("ruby-bundler");
+    expect(r.detectedCommands?.verify).toContain("bundle exec rspec");
+    expect(r.detectedCommands?.lint).toBe("bundle exec rubocop");
+    const doc = parseYaml(r.manifestText);
+    expect(doc.policy.allowPaths).toContain("app/**");
+    expect(doc.policy.allowPaths).toContain("spec/**");
+    expect(doc.policy.allowPaths).toContain("test/**");
+    const validated = parseManifest(doc);
+    expect(validated.toolchain.adapter).toBe("ruby-bundler");
+  });
 });
 
 describe("initManifest — generated manifest is conservative and valid", () => {

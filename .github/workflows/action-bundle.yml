@@ -11,6 +11,8 @@ on:
     paths:
       - action/src/**
       - action/action.yml
+      - packages/**
+      - package-lock.json
       - scripts/bundle-action.mjs
       - .github/workflows/action-bundle.yml
   workflow_dispatch:

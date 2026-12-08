@@ -65,14 +65,22 @@ async function fileExists(p: string): Promise<boolean> {
   }
 }
 
+const NESTED_MARKERS = [
+  "config/routes.rb",
+  "spec/spec_helper.rb",
+  "test/test_helper.rb",
+] as const;
+
 /**
- * Root-level files, plus `packages/<pkg>/package.json` so the shared
- * npm-family detection sees workspace package roots (monorepos).
- * File names only — no file content is ever read.
+ * Root-level files, plus `packages/<pkg>/package.json` (monorepos) and
+ * shallow Rails/Ruby structure markers. File names only — no content is read.
  */
 async function scanMarkerPaths(cwd: string): Promise<string[]> {
   const root = await readdir(cwd, { withFileTypes: true });
   const paths = root.filter((e) => e.isFile()).map((e) => e.name);
+  for (const marker of NESTED_MARKERS) {
+    if (await fileExists(path.join(cwd, marker))) paths.push(marker);
+  }
   if (root.some((e) => e.isDirectory() && e.name === "packages")) {
     try {
       const sub = await readdir(path.join(cwd, "packages"), { withFileTypes: true });
@@ -92,6 +100,13 @@ async function scanMarkerPaths(cwd: string): Promise<string[]> {
     }
   }
   return paths;
+}
+
+function defaultAllowPaths(adapter: string | null): string[] {
+  if (adapter === "ruby-bundler") {
+    return ["app/**", "lib/**", "spec/**", "test/**", "docs/**"];
+  }
+  return ["src/**", "lib/**", "packages/**", "test/**", "tests/**"];
 }
 
 /** Conservative manifest shape for generation. All values must survive parseManifest(). */
@@ -134,7 +149,7 @@ function buildManifest(cwd: string, adapter: string | null, commands: { install?
     policy: {
       autoMerge: false,
       requireHumanApproval: true,
-      allowPaths: ["src/**", "lib/**", "packages/**", "test/**", "tests/**"],
+      allowPaths: defaultAllowPaths(adapter),
       denyPaths: [
         ".github/**",
         "**/*.lock",
