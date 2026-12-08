@@ -49,7 +49,7 @@ describe("detectToolchain", () => {
   it("detects ruby-bundler from Gemfile + Gemfile.lock with an rspec or rake test entry point", () => {
     const rspec = detectToolchain(snap(["Gemfile", "Gemfile.lock", "spec/spec_helper.rb", "app/models/a.rb"]))!;
     expect(rspec.adapter).toBe("ruby-bundler");
-    expect(rspec.commands.install).toBe("bundle install --frozen");
+    expect(rspec.commands.install).toBe("bundle install");
     expect(rspec.commands.verify).toContain("bundle exec rspec");
     const minitest = detectToolchain(snap(["Gemfile", "Gemfile.lock", "Rakefile", "test/test_helper.rb"]))!;
     expect(minitest.commands.verify).toContain("bundle exec rake test");
@@ -72,15 +72,21 @@ describe("detectToolchain", () => {
       snap(["Gemfile", "Gemfile.lock", "config/routes.rb", "spec/spec_helper.rb", ".rubocop.yml", "package.json", "package-lock.json"]),
     )!;
     expect(rspecRails.adapter).toBe("ruby-bundler");
-    expect(rspecRails.commands.verify).toEqual(["bundle install --frozen", "bundle exec rspec"]);
+    expect(rspecRails.commands.verify).toEqual(["bundle config set --local frozen true", "bundle install", "bundle exec rspec"]);
     expect(rspecRails.commands.lint).toBe("bundle exec rubocop");
 
     const minitestRails = detectToolchain(
       snap(["Gemfile", "Gemfile.lock", "config/routes.rb", "test/test_helper.rb", "package.json", "pnpm-lock.yaml"]),
     )!;
     expect(minitestRails.adapter).toBe("ruby-bundler");
-    expect(minitestRails.commands.verify).toEqual(["bundle install --frozen", "bin/rails test"]);
+    expect(minitestRails.commands.verify).toEqual(["bundle config set --local frozen true", "bundle install", "bin/rails test"]);
     expect(minitestRails.commands.lint).toBeUndefined();
+  });
+
+  it("never proposes the retired bundle --frozen flag, which Bundler 4 rejects", () => {
+    const rails = detectToolchain(snap(["Gemfile", "Gemfile.lock", "config/routes.rb", "spec/spec_helper.rb"]))!;
+    expect(JSON.stringify(rails.commands)).not.toContain("--frozen");
+    expect(rails.commands.verify).toContain("bundle install");
   });
 
   it("detects docker and terraform and make", () => {

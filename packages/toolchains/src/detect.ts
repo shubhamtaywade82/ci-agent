@@ -25,6 +25,10 @@ interface Signal {
   monorepo?: (paths: readonly string[]) => string[];
 }
 
+// Bundler 4 removed `install --frozen`. A repo-local `frozen` setting enforces the lockfile on every Bundler version,
+// and it is a plain command, so it survives an executor that never runs a shell and cannot take an env prefix.
+const BUNDLE_LOCKED: readonly string[] = ["bundle config set --local frozen true", "bundle install"];
+
 const REGISTRY: { id: PackageManagerFamily; signals: Signal[] }[] = [
   {
     // A Rails app (config/routes.rb + Gemfile.lock) keeps Ruby precedence even when a frontend JS lockfile exists.
@@ -32,15 +36,15 @@ const REGISTRY: { id: PackageManagerFamily; signals: Signal[] }[] = [
     signals: [
       {
         files: ["Gemfile", "Gemfile.lock", "config/routes.rb", "spec/spec_helper.rb"],
-        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bundle exec rspec"] },
+        commands: { install: "bundle install", verify: [...BUNDLE_LOCKED, "bundle exec rspec"] },
       },
       {
         files: ["Gemfile", "Gemfile.lock", "config/routes.rb", "test/test_helper.rb"],
-        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bin/rails test"] },
+        commands: { install: "bundle install", verify: [...BUNDLE_LOCKED, "bin/rails test"] },
       },
       {
         files: ["Gemfile", "Gemfile.lock", "config/routes.rb", "Rakefile"],
-        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bundle exec rake test"] },
+        commands: { install: "bundle install", verify: [...BUNDLE_LOCKED, "bundle exec rake test"] },
       },
     ],
   },
@@ -170,11 +174,11 @@ const REGISTRY: { id: PackageManagerFamily; signals: Signal[] }[] = [
     signals: [
       {
         files: ["Gemfile", "Gemfile.lock", "spec/spec_helper.rb"],
-        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bundle exec rspec"] },
+        commands: { install: "bundle install", verify: [...BUNDLE_LOCKED, "bundle exec rspec"] },
       },
       {
         files: ["Gemfile", "Gemfile.lock", "Rakefile"],
-        commands: { install: "bundle install --frozen", verify: ["bundle install --frozen", "bundle exec rake test"] },
+        commands: { install: "bundle install", verify: [...BUNDLE_LOCKED, "bundle exec rake test"] },
       },
     ],
   },
