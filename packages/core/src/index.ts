@@ -14,4 +14,6 @@ export * from "./review.js";
 export * from "./fix.js";
 export * from "./issue-fix.js";
 export * from "./scan.js";
+export * from "./artifact-review-types.js";
+export * from "./artifact-review.js";
 export * from "./router.js";

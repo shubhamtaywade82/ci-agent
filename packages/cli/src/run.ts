@@ -27,6 +27,7 @@ import {
   parseManifest,
   parseReviewRequest,
   route,
+  runArtifactReview,
   runIssueFix,
   runReview,
   runFix,
@@ -259,6 +260,15 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
       );
       say(`scan: outcome=${r.outcome} issues=${r.issues}${r.reason ? ` reason=${r.reason}` : ""}`);
       return { exitCode: r.outcome === "aborted" ? 1 : 0, mode: "scan", outcome: r.outcome, reason: r.reason };
+    }
+
+    if (task.mode === "artifact-review") {
+      const unitPath = env.reviewUnitFile || ".ci-agent/review-unit.json";
+      const unit = JSON.parse(await readFile(unitPath, "utf8")) as unknown;
+      const rubric = env.reviewRubricFile ? await readFile(env.reviewRubricFile, "utf8") : undefined;
+      const r = await runArtifactReview({ repo: event.repository, unit, rubric }, { host, llm, audit, manifest });
+      say(`artifact-review: outcome=${r.outcome} unit=${r.unitId ?? "?"} issues=${r.issues}${r.reason ? ` reason=${r.reason}` : ""}`);
+      return { exitCode: r.outcome === "aborted" ? 1 : 0, mode: "artifact-review", outcome: r.outcome, reason: r.reason };
     }
 
     if (task.mode === "triage") {

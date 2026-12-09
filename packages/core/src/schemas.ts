@@ -97,6 +97,43 @@ export const FIX_PROPOSAL_REJECT_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+export const ARTIFACT_REVIEW_RESULT_SCHEMA = {
+  type: "object",
+  properties: {
+    unitId: { type: "string", minLength: 1, maxLength: 200 },
+    sourceSha: { type: "string", minLength: 4, maxLength: 64 },
+    unitHash: { type: "string", minLength: 1, maxLength: 128 },
+    rubricVersion: { type: "string", minLength: 1, maxLength: 120 },
+    summary: { type: "string", maxLength: 4000 },
+    findings: {
+      type: "array",
+      maxItems: 20,
+      items: {
+        type: "object",
+        properties: {
+          category: { type: "string", minLength: 1, maxLength: 80 },
+          severity: { enum: ["blocker", "major", "minor", "nit", "info"] },
+          path: { type: "string", minLength: 1, maxLength: 512 },
+          startLine: { type: "integer", minimum: 1 },
+          endLine: { type: "integer", minimum: 1 },
+          evidence: { type: "string", minLength: 1, maxLength: 2000 },
+          problem: { type: "string", minLength: 1, maxLength: 2000 },
+          recommendation: { type: "string", minLength: 1, maxLength: 2000 },
+          confidence: { enum: ["high", "medium", "low"] },
+          fixClass: { enum: ["auto-low-risk", "human-approved", "requires-human"] },
+        },
+        required: [
+          "category", "severity", "path", "startLine", "endLine",
+          "evidence", "problem", "recommendation", "confidence", "fixClass",
+        ],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["unitId", "sourceSha", "unitHash", "rubricVersion", "summary", "findings"],
+  additionalProperties: false,
+} as const;
+
 // ---------------------------------------------------------------------------
 // Runtime type guards (post-Ajv narrowing for orchestrator use)
 // ---------------------------------------------------------------------------

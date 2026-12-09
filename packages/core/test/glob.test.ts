@@ -132,4 +132,11 @@ describe("redactText / sanitizeMarkdown (ported hardening)", () => {
     expect(sanitizeMarkdown("index <= length and a < b")).toBe("index <= length and a < b");
     expect(sanitizeMarkdown("<!-- x --></div>")).toBe("&lt;!-- x -->&lt;/div>");
   });
+
+  it("redactSecrets handles PEM private keys and repeated unclosed headers in linear time", () => {
+    const sample = "before\n-----BEGIN RSA PRIVATE KEY-----\nabc\ndef\n-----END RSA PRIVATE KEY-----\nafter";
+    expect(redactSecrets(sample)).toBe("before\n[REDACTED]\nafter");
+    const adversarial = "-----BEGIN PRIVATE KEY-----".repeat(2000);
+    expect(redactSecrets(adversarial)).toBe(adversarial);
+  });
 });

@@ -12,7 +12,7 @@ branding:
 
 inputs:
   mode:
-    description: "auto | review | fix | fix-issue | scan | doctor | validate"
+    description: "auto | review | fix | fix-issue | scan | artifact-review | doctor | validate"
     required: false
     default: auto
   config:
@@ -47,6 +47,14 @@ inputs:
     default: ""
   review-instruction:
     description: "Focus instruction when review-kind is custom (<= 500 chars)"
+    required: false
+    default: ""
+  review-unit-file:
+    description: "Path to ReviewUnit JSON descriptor (artifact-review mode)"
+    required: false
+    default: ".ci-agent/review-unit.json"
+  review-rubric-file:
+    description: "Optional rubric markdown file path (artifact-review mode)"
     required: false
     default: ""
   probe:

@@ -92,11 +92,29 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}/g,
   /AKIA[0-9A-Z]{16}/g,
   /sk-[A-Za-z0-9_-]{16,}/g,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 
+function redactPemPrivateKeys(text: string): string {
+  // Linear scan avoids polynomial ReDoS when inputs repeat BEGIN headers without END.
+  const beginRe = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/;
+  const endRe = /-----END [A-Z ]{0,40}PRIVATE KEY-----/;
+  let out = "";
+  let pos = 0;
+  while (pos < text.length) {
+    const b = beginRe.exec(text.slice(pos));
+    if (!b) return out + text.slice(pos);
+    const startIdx = pos + b.index;
+    const afterBegin = startIdx + b[0].length;
+    const e = endRe.exec(text.slice(afterBegin));
+    if (!e) return out + text.slice(pos);
+    out += `${text.slice(pos, startIdx)}[REDACTED]`;
+    pos = afterBegin + e.index + e[0].length;
+  }
+  return out;
+}
+
 export function redactSecrets(text: string): string {
-  let out = text;
+  let out = redactPemPrivateKeys(text);
   for (const re of SECRET_PATTERNS) {
     out = out.replace(re, "[REDACTED]");
   }

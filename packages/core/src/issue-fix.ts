@@ -9,7 +9,7 @@
 
 import { Ajv } from "ajv";
 import { PATCH_PROPOSAL_SCHEMA } from "./schemas.js";
-import { sha256, truncate } from "./fingerprint.js";
+import { estimateTokens, sha256, truncate } from "./fingerprint.js";
 import { redactSecrets } from "./glob.js";
 import { sanitizeMarkdown } from "./text.js";
 import { evaluatePolicy } from "./policy.js";
@@ -29,6 +29,7 @@ export interface IssueSummaryRef {
   labels: string[];
   state: string;
   isPullRequest: boolean;
+  createdAt?: string;
 }
 
 export interface IssueFixDeps {
@@ -81,10 +82,27 @@ export function neutraliseClosingKeywords(text: string): string {
   return text.replace(/\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi, "$1 issue #$2");
 }
 
+const PRIORITY_WEIGHTS: ReadonlyArray<[RegExp, number]> = [
+  [/^(?:priority:critical|severity:blocker|p0)$/i, 4],
+  [/^(?:priority:high|severity:major|p1)$/i, 3],
+  [/^(?:priority:medium|severity:minor|p2)$/i, 2],
+  [/^(?:priority:low|severity:nit|p3)$/i, 1],
+];
+
+function issuePriorityWeight(labels: readonly string[]): number {
+  let best = 0;
+  for (const label of labels) {
+    for (const [re, weight] of PRIORITY_WEIGHTS) {
+      if (re.test(label) && weight > best) best = weight;
+    }
+  }
+  return best;
+}
+
 /**
- * The opt-in label is the human decision that lets the agent attempt a repair. An issue without it is never a
- * target, on the explicit path or the automatic one; the automatic path picks from labelled issues only, so one
- * unlabelled issue cannot block the queue.
+ * The opt-in label is the human decision that lets the agent attempt a repair.
+ * Automatic selection ranks by priority/severity labels, then oldest creation
+ * timestamp, then ascending issue number.
  */
 function selectTargetIssue(
   issues: readonly IssueSummaryRef[],
@@ -93,11 +111,18 @@ function selectTargetIssue(
 ): IssueSummaryRef | undefined {
   const eligible = issues.filter((i) => !i.isPullRequest && i.state === "open" && i.labels.includes(optInLabel));
   if (requestedNumber !== undefined) return eligible.find((i) => i.number === requestedNumber);
-  return [...eligible].sort((a, b) => a.number - b.number)[0];
+  return [...eligible].sort((a, b) => {
+    const pw = issuePriorityWeight(b.labels) - issuePriorityWeight(a.labels);
+    if (pw !== 0) return pw;
+    if (a.createdAt && b.createdAt && a.createdAt !== b.createdAt) {
+      return a.createdAt.localeCompare(b.createdAt);
+    }
+    return a.number - b.number;
+  })[0];
 }
 
 export async function runIssueFix(
-  input: { repo: string; issueNumber?: number },
+  input: { repo: string; issueNumber?: number; allowedPrefixes?: readonly string[] },
   deps: IssueFixDeps,
 ): Promise<IssueFixOutcome> {
   const { host, llm, audit, manifest } = deps;
@@ -154,15 +179,6 @@ export async function runIssueFix(
   }
   if (fileContents.size === 0) return skip("no readable candidate files within size budget", previous, issue.number);
 
-  const commentId = await host.createComment(
-    issue.number,
-    [attemptMarker(issue.number, attempt, "started"), `Working on issue #${issue.number} (attempt ${attempt} of ${manifest.modes.fix.maxAttempts}).`].join("\n\n"),
-  );
-
-  const finishComment = async (status: "pr" | "no-patch" | "failed", body: string): Promise<void> => {
-    await host.updateComment(issue.number, commentId, `${attemptMarker(issue.number, attempt, status)}\n\n${body}`);
-  };
-
   const user = [
     `Reported issue #${issue.number}.`,
     "--- UNTRUSTED ISSUE TITLE ---",
@@ -173,6 +189,26 @@ export async function runIssueFix(
     `Files on ${base.name} (${base.headSha.slice(0, 7)}):`,
     ...[...fileContents.entries()].map(([p, c]) => `=== ${p} ===\n\`\`\`\n${c}\n\`\`\``),
   ].join("\n\n");
+
+  const consultDecision = evaluatePolicy(manifest, {
+    action: "llm-consult",
+    task: { mode: "fix-issue", repo: input.repo, issueNumber: issue.number, sha: base.headSha, isFork: false, fixAttempt: attempt },
+    cloudPaths: [...fileContents.keys()],
+    inputTokens: estimateTokens(user),
+  });
+  if (consultDecision.action === "reject") {
+    await audit.append({ at: new Date().toISOString(), repo: input.repo, mode: "fix-issue", task, event: "policy-reject", outcome: "aborted", policy: consultDecision, detail: { stage: "llm-consult", issueNumber: issue.number } });
+    return { outcome: "aborted", issueNumber: issue.number, reason: consultDecision.reasons.join("; "), attempt };
+  }
+
+  const commentId = await host.createComment(
+    issue.number,
+    [attemptMarker(issue.number, attempt, "started"), `Working on issue #${issue.number} (attempt ${attempt} of ${manifest.modes.fix.maxAttempts}).`].join("\n\n"),
+  );
+
+  const finishComment = async (status: "pr" | "no-patch" | "failed", body: string): Promise<void> => {
+    await host.updateComment(issue.number, commentId, `${attemptMarker(issue.number, attempt, status)}\n\n${body}`);
+  };
 
   const system = [
     "You are an issue-repair CI agent. Return ONLY valid JSON conforming to the PatchProposal schema.",
@@ -208,6 +244,15 @@ export async function runIssueFix(
     return { outcome: "no-patch", issueNumber: issue.number, reason: "model returned no patch", attempt };
   }
 
+  const shown = new Set(fileContents.keys());
+  const scopeErrors = proposal.files.flatMap((f) => {
+    const errs: string[] = [];
+    if (!shown.has(f.path)) errs.push(`patch touches a file that was not shown to the model: ${f.path}`);
+    if (input.allowedPrefixes?.length && !input.allowedPrefixes.some((p) => f.path.startsWith(p))) {
+      errs.push(`patch file outside allowed review-unit scope: ${f.path}`);
+    }
+    return errs;
+  });
   const decision = evaluatePolicy(manifest, {
     action: "draft-fix-pr",
     task: {
@@ -221,10 +266,11 @@ export async function runIssueFix(
     proposal,
     cloudPaths: proposal.files.map((f) => f.path),
   });
-  if (decision.action === "reject") {
-    await finishComment("failed", `Policy rejected proposal: ${decision.reasons.join("; ")}`);
-    await audit.append({ at: new Date().toISOString(), repo: input.repo, mode: "fix-issue", task, event: "policy-reject", outcome: "aborted", policy: decision });
-    return { outcome: "aborted", issueNumber: issue.number, reason: decision.reasons.join("; "), attempt };
+  const allRejections = [...decision.reasons, ...scopeErrors];
+  if (allRejections.length > 0) {
+    await finishComment("failed", `Policy rejected proposal: ${allRejections.join("; ")}`);
+    await audit.append({ at: new Date().toISOString(), repo: input.repo, mode: "fix-issue", task, event: "policy-reject", outcome: "aborted", policy: { action: "reject", reasons: allRejections } });
+    return { outcome: "aborted", issueNumber: issue.number, reason: allRejections.join("; "), attempt };
   }
 
   await host.createBranch(branchName, base.headSha);
