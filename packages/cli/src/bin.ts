@@ -7,6 +7,7 @@
  *   ci-agent validate [--config <path>]                        validate the policy manifest, fail-closed
  *   ci-agent doctor  [--probe]                                 pre-flight adoption checks (and optional live canary)
  *   ci-agent run      [--config <path>]                        run the agent for the current event
+ *   ci-agent artifact-review [--unit <path>] [--rubric <path>]  review one bounded ReviewUnit JSON
  *
  * The exit-code contract is documented in run.ts.
  */
@@ -94,7 +95,27 @@ async function main(): Promise<number> {
     return result.exitCode;
   }
 
-  console.error(`unknown command "${cmd ?? ""}" — use: init | validate | doctor | run`);
+  if (cmd === "artifact-review") {
+    const opts = flags(rest);
+    const result = await run({
+      configPath: flagString(opts, "config"),
+      env: {
+        GITHUB_EVENT_NAME: process.env.GITHUB_EVENT_NAME || "workflow_dispatch",
+        ...process.env,
+        ...(flagString(opts, "unit") ? { CI_AGENT_REVIEW_UNIT_FILE: flagString(opts, "unit") } : {}),
+        ...(flagString(opts, "rubric") ? { CI_AGENT_REVIEW_RUBRIC_FILE: flagString(opts, "rubric") } : {}),
+      },
+      overrides: {
+        payload: JSON.stringify({
+          repository: { default_branch: "main", full_name: process.env.GITHUB_REPOSITORY ?? "" },
+          inputs: { mode: "artifact-review" },
+        }),
+      },
+    });
+    return result.exitCode;
+  }
+
+  console.error(`unknown command "${cmd ?? ""}" — use: init | validate | doctor | run | artifact-review`);
   return 2;
 }
 

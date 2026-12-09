@@ -35,6 +35,8 @@ async function main(): Promise<void> {
   process.env.OLLAMA_MODEL_SCAN = input("model-scan") || defaultModel;
   if (input("review-kind")) process.env.CI_AGENT_REVIEW_KIND = input("review-kind");
   if (input("review-instruction")) process.env.CI_AGENT_REVIEW_INSTRUCTION = input("review-instruction");
+  if (input("review-unit-file")) process.env.CI_AGENT_REVIEW_UNIT_FILE = input("review-unit-file");
+  if (input("review-rubric-file")) process.env.CI_AGENT_REVIEW_RUBRIC_FILE = input("review-rubric-file");
   const token = input("github-token") || process.env.GITHUB_TOKEN || "";
   if (token) process.env.GH_TOKEN = token;
 
@@ -159,6 +161,26 @@ async function main(): Promise<void> {
     if (result.reason) setOutput("reason", result.reason);
     if (result.exitCode !== 0) {
       setFailed(`ci-agent fix-issue: ${result.outcome}${result.reason ? ` — ${result.reason}` : ""} (exit ${result.exitCode})`);
+    }
+    return;
+  }
+
+  if (mode === "artifact-review") {
+    const result = await run({
+      configPath: config,
+      env: process.env,
+      overrides: {
+        payload: JSON.stringify({
+          repository: { default_branch: "main", full_name: process.env.GITHUB_REPOSITORY ?? "" },
+          inputs: { mode: "artifact-review" },
+        }),
+      },
+    });
+    setOutput("mode", result.mode);
+    setOutput("outcome", result.outcome);
+    if (result.reason) setOutput("reason", result.reason);
+    if (result.exitCode !== 0) {
+      setFailed(`ci-agent artifact-review: ${result.outcome}${result.reason ? ` — ${result.reason}` : ""} (exit ${result.exitCode})`);
     }
     return;
   }

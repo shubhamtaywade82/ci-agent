@@ -124,7 +124,7 @@ export interface EvidenceBundle {
 // Agent task / trigger context
 // ---------------------------------------------------------------------------
 
-export type AgentMode = "review" | "fix" | "fix-issue" | "scan" | "triage";
+export type AgentMode = "review" | "fix" | "fix-issue" | "scan" | "artifact-review" | "triage";
 
 export interface AgentTask {
   mode: AgentMode;
@@ -283,7 +283,7 @@ export interface RepoHost {
   updateComment(pr: number, commentId: number, body: string): Promise<void>;
   createComment(pr: number, body: string): Promise<number>;
   getDefaultBranch?(): Promise<{ name: string; headSha: string }>;
-  listIssues?(): Promise<Array<{ number: number; title: string; body: string; labels: string[]; state: string; isPullRequest: boolean }>>;
+  listIssues?(): Promise<Array<{ number: number; title: string; body: string; labels: string[]; state: string; isPullRequest: boolean; createdAt?: string }>>;
   listIssueComments?(issueNumber: number): Promise<Array<{ id: number; body: string }>>;
   listSnapshotPaths?(ref: string): Promise<string[]>;
 }

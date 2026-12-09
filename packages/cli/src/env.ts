@@ -23,6 +23,8 @@ export interface GithubEnv {
   reviewKind?: string;
   /** Focused review custom instruction (env-only, never interpolated). */
   reviewInstruction?: string;
+  reviewUnitFile?: string;
+  reviewRubricFile?: string;
 }
 
 export function readGithubEnv(env: NodeJS.ProcessEnv = process.env): GithubEnv {
@@ -36,6 +38,8 @@ export function readGithubEnv(env: NodeJS.ProcessEnv = process.env): GithubEnv {
     workspace: env.GITHUB_WORKSPACE ?? null,
     reviewKind: env.CI_AGENT_REVIEW_KIND,
     reviewInstruction: env.CI_AGENT_REVIEW_INSTRUCTION,
+    reviewUnitFile: env.CI_AGENT_REVIEW_UNIT_FILE,
+    reviewRubricFile: env.CI_AGENT_REVIEW_RUBRIC_FILE,
   };
 }
 

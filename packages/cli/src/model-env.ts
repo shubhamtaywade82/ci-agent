@@ -11,6 +11,7 @@ export type EnvLike = Readonly<Record<string, string | undefined>>;
 
 const MODE_MODEL_VAR: Partial<Record<AgentMode, string>> = {
   review: "OLLAMA_MODEL_REVIEW",
+  "artifact-review": "OLLAMA_MODEL_REVIEW",
   fix: "OLLAMA_MODEL_FIX",
   "fix-issue": "OLLAMA_MODEL_FIX",
   scan: "OLLAMA_MODEL_SCAN",

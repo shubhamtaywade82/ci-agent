@@ -13,6 +13,7 @@ export interface IssueSummary {
   labels: string[];
   state: string;
   isPullRequest: boolean;
+  createdAt?: string;
 }
 
 export async function fetchCheckRunsForRef(
@@ -53,6 +54,7 @@ export async function fetchOpenIssues(
     labels: item.labels.map((l) => (typeof l === "string" ? l : (l.name ?? ""))).filter(Boolean),
     state: item.state,
     isPullRequest: Boolean(item.pull_request),
+    createdAt: item.created_at,
   }));
 }
 

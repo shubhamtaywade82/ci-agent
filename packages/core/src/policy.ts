@@ -88,7 +88,7 @@ export function evaluatePolicy(manifest: AgentManifest, subject: PolicySubject):
       ? manifest.modes.review
       : mode === "fix" || mode === "fix-issue"
         ? manifest.modes.fix
-        : mode === "scan"
+        : mode === "scan" || mode === "artifact-review"
           ? manifest.modes.scan
           : { enabled: manifest.modes.triage.enabled, autonomy: "comment" };
   if (!modeCfg.enabled) return reject(`modes.${mode}.enabled=false`);
