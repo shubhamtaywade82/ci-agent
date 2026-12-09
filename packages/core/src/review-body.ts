@@ -3,6 +3,7 @@
  * The marker is defined here so the renderer does not depend on the review orchestrator.
  */
 import { sanitizeMarkdown } from "./text.js";
+import type { ReviewFinding } from "./types.js";
 
 export const MARKER = "<!-- nemesis-ci-agent:v1 -->";
 
@@ -10,15 +11,24 @@ const FINDINGS_BUDGET = 40_000;
 const SKIPPED_BUDGET = 10_000;
 const SUMMARY_BUDGET = 10_000;
 
+/** One inline review comment: severity and title, then the explanation and any suggested fix. */
+export function renderInlineComment(f: ReviewFinding): string {
+  const head = f.title !== undefined ? `**${f.severity}** · ${sanitizeMarkdown(f.title)}` : `**${f.severity}**`;
+  const parts = [head, sanitizeMarkdown(f.message)];
+  if (f.suggestion !== undefined) parts.push(`_Suggestion:_ ${sanitizeMarkdown(f.suggestion)}`);
+  return parts.join("\n\n");
+}
+
 export function renderReviewBody(
-  fresh: { path: string; line: number; endLine?: number; severity: string; message: string }[],
+  fresh: ReviewFinding[],
   chunks: number,
   skippedList: string[],
   options: { inline: boolean },
 ): string {
   const findingsLines = fresh.map((f) => {
     const location = f.endLine !== undefined ? `${f.line}-${f.endLine}` : `${f.line}`;
-    return `- **${f.severity}** ${sanitizeMarkdown(`${f.path}:${location}`)} — ${sanitizeMarkdown(f.message)}`;
+    const title = f.title !== undefined ? `${sanitizeMarkdown(f.title)}: ` : "";
+    return `- **${f.severity}** ${sanitizeMarkdown(`${f.path}:${location}`)} — ${title}${sanitizeMarkdown(f.message)}`;
   });
   const kept = fitLines(findingsLines, FINDINGS_BUDGET);
   const coverage = renderCoverage(skippedList);

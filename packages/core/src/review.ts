@@ -18,8 +18,7 @@ import { REVIEW_RESULT_SCHEMA } from "./schemas.js";
 import { estimateTokens, findingFingerprint, sha256, truncate } from "./fingerprint.js";
 import { parseUnifiedDiff, hunkRightLines, resolveEndLine } from "./diff.js";
 import { redactSecrets, patternToRegex } from "./glob.js";
-import { sanitizeMarkdown } from "./text.js";
-import { MARKER, renderReviewBody, withCoverage } from "./review-body.js";
+import { MARKER, renderInlineComment, renderReviewBody, withCoverage } from "./review-body.js";
 import {
   evaluateReviewGate,
   loadLedger,
@@ -28,7 +27,8 @@ import {
   updateLedgerComment,
   type ReviewGateReason,
 } from "./review-gate.js";
-import { DEFAULT_REVIEW_KIND, focusForReview, type ReviewRequest } from "./review-request.js";
+import { DEFAULT_REVIEW_KIND, focusForReview, type ReviewKind, type ReviewRequest } from "./review-request.js";
+import { rankFiles } from "./review-select.js";
 
 export { parseLedger };
 import type { AgentManifest } from "./manifest.js";
@@ -37,6 +37,7 @@ import type {
   LlmPort,
   PullRequestRef,
   RepoHost,
+  ReviewFinding,
   ReviewResult,
   AgentAuditEvent,
 } from "./types.js";
@@ -83,35 +84,41 @@ export function filterReviewableFiles(paths: string[]): string[] {
 }
 
 /**
- * Chunk the diff: one chunk per file, each capped by a token budget.
- * Files are sorted by path for determinism.
+ * Chunk the diff: one chunk per file, ranked by usefulness for the review kind, each capped by a
+ * token budget. Files are ranked (not path-sorted) so the maxChunks cap keeps code over docs.
  */
-export function chunkDiff(diff: string, maxChunks: number, tokensPerChunk = 5_000): { chunks: ReviewChunk[]; skipped: string[] } {
+export function chunkDiff(
+  diff: string,
+  maxChunks: number,
+  tokensPerChunk = 5_000,
+  kind: ReviewKind = DEFAULT_REVIEW_KIND,
+): { chunks: ReviewChunk[]; skipped: string[] } {
   const parsed = parseUnifiedDiff(diff);
-  const reviewable = filterReviewableFiles(parsed.files.map((f) => f.path));
-  const skipped = parsed.files
-    .map((f) => f.path)
-    .filter((p) => !reviewable.includes(p));
+  const reviewable = new Set(filterReviewableFiles(parsed.files.map((f) => f.path)));
+  const skipped = parsed.files.map((f) => f.path).filter((p) => !reviewable.has(p));
 
   const chunks: ReviewChunk[] = [];
-  for (const file of parsed.files) {
-    if (!reviewable.includes(file.path)) continue;
+  for (const file of rankFiles(parsed.files.filter((f) => reviewable.has(f.path)), kind)) {
     const body = renderFileDiff(file);
     if (body.length === 0) continue;
-    // Cap each chunk's token budget; oversized files are skipped, not truncated,
-    // because a partial diff misleads the reviewer.
-    if (estimateTokens(body) > tokensPerChunk) {
-      skipped.push(file.path + " (too large)");
-      continue;
-    }
     if (chunks.length >= maxChunks) {
       // Budget exhausted: report the remainder as skipped so coverage is honest.
       skipped.push(file.path + " (over maxChunks budget)");
       continue;
     }
-    chunks.push({ path: file.path, content: body });
+    chunks.push({ path: file.path, content: fitToBudget(body, tokensPerChunk) });
   }
   return { chunks, skipped };
+}
+
+const TRUNCATION_NOTE = "\n[diff truncated: the rest of this file is not shown; anchor findings only to lines above]";
+
+/** Cut at a line boundary so an oversized file is still reviewed, not dropped. */
+function fitToBudget(body: string, tokenBudget: number): string {
+  const maxChars = tokenBudget * 4;
+  if (body.length <= maxChars) return body;
+  const cut = body.lastIndexOf("\n", maxChars);
+  return body.slice(0, cut > 0 ? cut : maxChars) + TRUNCATION_NOTE;
 }
 
 function renderFileDiff(file: ReturnType<typeof parseUnifiedDiff>["files"][number]): string {
@@ -189,7 +196,7 @@ export async function runReview(
   }
 
   const diff = await host.getDiff(pr.number);
-  const { chunks, skipped } = chunkDiff(diff, manifest.modes.review.maxChunks);
+  const { chunks, skipped } = chunkDiff(diff, manifest.modes.review.maxChunks, undefined, reviewReq.kind);
   if (chunks.length === 0) {
     await auditAppend(audit, repo, mode, task, "task-skip", {
       outcome: "skipped",
@@ -207,7 +214,7 @@ export async function runReview(
   // Anchors: allowed (path, line) positions for inline comments.
   const anchors = buildAnchors(diff);
 
-  const findings: { path: string; line: number; endLine?: number; severity: string; message: string }[] = [];
+  const findings: ReviewFinding[] = [];
   const system = buildSystemPrompt(reviewReq);
 
   for (const chunk of chunks) {
@@ -267,6 +274,8 @@ export async function runReview(
         ...(endLine !== undefined ? { endLine } : {}),
         severity: f.severity,
         message: f.message,
+        ...(f.title !== undefined ? { title: f.title } : {}),
+        ...(f.suggestion !== undefined ? { suggestion: f.suggestion } : {}),
       });
     }
   }
@@ -307,7 +316,7 @@ export async function runReview(
     line: f.line,
     ...(f.endLine !== undefined ? { endLine: f.endLine } : {}),
     side: "RIGHT" as const,
-    body: `**${f.severity}** — ${sanitizeMarkdown(f.message)}`,
+    body: renderInlineComment(f),
   }));
 
   let degradedReason: string | undefined;
@@ -399,7 +408,7 @@ function buildUserPrompt(pr: PullRequestRef, chunk: ReviewChunk, index: number, 
     "```diff",
     chunk.content,
     "```",
-    "Return JSON: { findings: [{path, line, severity, message}], summary }",
+    "Return JSON: { findings: [{path, line, severity, title (short, optional), message, suggestion (optional fix)}], summary }",
   ]
     .filter((s) => s !== "")
     .join("\n\n");
