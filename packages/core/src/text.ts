@@ -22,12 +22,13 @@ export function redactText(value: string): string {
 
 /**
  * Neutralizes mentions, raw HTML/comments and images in model output posted
- * to GitHub: `<` becomes `&lt;`, `@` gains a zero-width space, `![` escapes
- * the image syntax.
+ * to GitHub: `<` that can open a tag or comment becomes `&lt;`, `@` gains a
+ * zero-width space, `![` escapes the image syntax. A `<` before a space, `=`
+ * or digit is a comparison, not markup, and stays readable in code findings.
  */
 export function sanitizeMarkdown(value: string): string {
   return value
-    .replaceAll("<", "&lt;")
+    .replace(/<(?=[A-Za-z!/?])/g, "&lt;")
     .replaceAll("@", "@​")
     .replaceAll("![", "!\\[");
 }

@@ -127,4 +127,9 @@ describe("redactText / sanitizeMarkdown (ported hardening)", () => {
     expect(out).not.toContain("@admin");
     expect(out).toContain("!\\[img]");
   });
+
+  it("sanitizeMarkdown keeps comparison operators readable but escapes comments and closing tags", () => {
+    expect(sanitizeMarkdown("index <= length and a < b")).toBe("index <= length and a < b");
+    expect(sanitizeMarkdown("<!-- x --></div>")).toBe("&lt;!-- x -->&lt;/div>");
+  });
 });
