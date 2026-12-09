@@ -68,3 +68,25 @@ key/model/token presence, and warns about the `workflow_run` name coupling (V4).
 - Denylist: `.github/**`, lockfiles, `.env*`, secrets, migrations.
 - Proprietary repos: set `dataPolicy.classification: proprietary` +
   `sendSourceToCloud: false` (manifest parse rejects the unsafe combination).
+
+## 5. Rails CI with PostgreSQL and Redis (`CI-3`)
+
+For Rails apps (including mixed Rails + Node frontends), pair `action/examples/ruby.yml` with a pinned `ruby-ci.yml` workflow (or a job with `postgres` and `redis` services when integration tests require them):
+
+```yaml
+name: Rails CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  rails-ci:
+    uses: shubhamtaywade82/engineering-workflows/.github/workflows/ruby-ci.yml@<PINNED_COMMIT_SHA>
+    with:
+      ruby-version: '3.3'
+      lint-command: 'bundle exec rubocop'
+      test-command: 'bin/rails test' # or bundle exec rspec
+```
+
+If your Rails suite needs PostgreSQL and Redis containers directly on the runner job, declare `services:` (`postgres:16-alpine` on `5432`, `redis:7-alpine` on `6379`) with `DATABASE_URL` and `REDIS_URL`, run `bundle exec rails db:prepare`, and point `ci-agent` at `workflow_run.workflows: ["Rails CI"]`.
+
+> **npm publication note (`CI-4`):** `@nemesis-oss/ci-agent*` uses OIDC Trusted Publishing via `.github/workflows/release-please.yml`. Configure each package's **Trusted Publisher** on `npmjs.com` to trust `shubhamtaywade82/ci-agent` and workflow `release-please.yml` (until configured, GitHub Releases still carry verified tarballs + `SHA256SUMS`).
