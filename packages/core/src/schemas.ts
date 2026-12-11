@@ -19,7 +19,11 @@ export const REVIEW_RESULT_SCHEMA = {
         type: "object",
         properties: {
           path: { type: "string", minLength: 1, maxLength: 512 },
-          line: { type: "integer", minimum: 1 },
+          line: {
+            type: "integer",
+            minimum: 1,
+            description: "Absolute new-file line number shown in the left margin of the diff line.",
+          },
           endLine: { type: "integer", minimum: 1 },
           severity: { enum: ["blocker", "major", "minor", "nit", "info"] },
           title: { type: "string", minLength: 1, maxLength: 120 },
