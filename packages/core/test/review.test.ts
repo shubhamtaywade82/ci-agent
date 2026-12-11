@@ -151,6 +151,14 @@ describe("runReview", () => {
     await runReview(PR, { host, llm, audit, manifest: testManifest() });
     expect(llm.calls[0]!.system).toContain("introduces or worsens");
   });
+
+  it("tells the model to use absolute new-file line numbers", async () => {
+    const { host, audit, llm } = setup();
+    llm.queue.push(GOOD);
+    await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(llm.calls[0]!.system).toContain("absolute new-file line number");
+    expect(llm.calls[0]!.user).toContain("absolute new-file line number");
+  });
 });
 
 describe("renderReviewBody", () => {
@@ -192,6 +200,46 @@ describe("chunkDiff", () => {
   it("honors the maxChunks cap", () => {
     const { chunks } = chunkDiff(SAMPLE_DIFF, 1);
     expect(chunks).toHaveLength(1);
+  });
+
+  it("numbers every diff line with its absolute new-file line", () => {
+    const diff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,2 +10,3 @@",
+      " context",
+      "+added",
+      " context2",
+      "@@ -100,2 +101,3 @@",
+      " context3",
+      "+added2",
+      " context4",
+    ].join("\n");
+    const { chunks } = chunkDiff(diff, 1);
+    const content = chunks[0]!.content;
+    expect(content).toContain("@@ -10,2 +10,3 @@");
+    expect(content).toMatch(/^\s+10 \| context$/m);
+    expect(content).toMatch(/^\+ +11 \| added$/m);
+    expect(content).toMatch(/^\s+12 \| context2$/m);
+    expect(content).toContain("@@ -100,2 +101,3 @@");
+    expect(content).toMatch(/^\s+101 \| context3$/m);
+    expect(content).toMatch(/^\+ +102 \| added2$/m);
+    expect(content).toMatch(/^\s+103 \| context4$/m);
+  });
+
+  it("leaves removed lines without a new-file line number", () => {
+    const diff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -20,2 +20,1 @@",
+      "-removed",
+      " context",
+    ].join("\n");
+    const { chunks } = chunkDiff(diff, 1);
+    expect(chunks[0]!.content).toContain("- ---- | removed");
+    expect(chunks[0]!.content).toMatch(/^\s+20 \| context$/m);
   });
 });
 
