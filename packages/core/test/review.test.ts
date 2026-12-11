@@ -105,7 +105,11 @@ describe("runReview", () => {
     llm.queue.push({ findings: [], summary: "clean" });
     await runReview(PR, { host, llm, audit, manifest: testManifest() });
     const marker = host.markerComments.get(PR.number)!;
-    const visible = marker.body.replace(/<!--[\s\S]*?-->/g, "");
+    const commentStart = marker.body.indexOf("<!--");
+    const commentEnd = marker.body.indexOf("-->");
+    expect(commentStart).toBeGreaterThanOrEqual(0);
+    expect(commentEnd).toBeGreaterThan(commentStart);
+    const visible = marker.body.slice(0, commentStart) + marker.body.slice(commentEnd + "-->".length);
     expect(visible).not.toContain("last-run:");
     expect(visible).not.toContain("fingerprints:");
     expect(visible).not.toContain("reviewed-heads:");
