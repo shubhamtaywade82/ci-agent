@@ -151,17 +151,27 @@ export async function updateLedgerComment(
   update: { lastRunAt: string; fingerprints: string[]; reviewedHeads: string; summary: string },
 ): Promise<void> {
   const existing = await host.findMarkerComment(pr.number, MARKER);
+  // The machine-readable fields stay in the body so the ledger survives, but the
+  // HTML comment keeps them out of the rendered conversation. The marker comment
+  // itself is the dedupe ledger, not the review; minimize it when the host can.
   const body = [
     update.summary,
     "",
+    "<!--",
     `last-run: ${update.lastRunAt}`,
     `fingerprints: ${update.fingerprints.join(",")}`,
     `reviewed-heads: ${update.reviewedHeads}`,
+    "-->",
     MARKER,
   ].join("\n");
+  let commentId: number;
   if (existing) {
     await host.updateComment(pr.number, existing.id, body);
+    commentId = existing.id;
   } else {
-    await host.createComment(pr.number, body);
+    commentId = await host.createComment(pr.number, body);
+  }
+  if (host.minimizeComment) {
+    await host.minimizeComment(commentId).catch(() => undefined);
   }
 }

@@ -282,6 +282,8 @@ export interface RepoHost {
   findExistingAgentFix?(branchName: string): Promise<{ pullRequestUrl: string | null; branchExists: boolean }>;
   updateComment(pr: number, commentId: number, body: string): Promise<void>;
   createComment(pr: number, body: string): Promise<number>;
+  /** Collapse a ledger comment in the conversation, when the host supports it. */
+  minimizeComment?(commentId: number): Promise<void>;
   getDefaultBranch?(): Promise<{ name: string; headSha: string }>;
   listIssues?(): Promise<Array<{ number: number; title: string; body: string; labels: string[]; state: string; isPullRequest: boolean; createdAt?: string }>>;
   listIssueComments?(issueNumber: number): Promise<Array<{ id: number; body: string }>>;

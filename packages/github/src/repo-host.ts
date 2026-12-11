@@ -295,6 +295,25 @@ export class GitHubRepoHost implements RepoHost {
     });
   }
 
+  async minimizeComment(commentId: number): Promise<void> {
+    // Minimizing is a GraphQL mutation and needs the comment's node id, which the
+    // REST comment payload carries. OUTDATED is the closest classifier: the ledger
+    // exists for state, not as a message the reviewer should read.
+    const { data } = await this.octokit.rest.issues.getComment({
+      owner: this.owner,
+      repo: this.repo,
+      comment_id: commentId,
+    });
+    await this.octokit.graphql(
+      `mutation MinimizeLedgerComment($subjectId: ID!) {
+        minimizeComment(input: { subjectId: $subjectId, classifier: OUTDATED }) {
+          minimizedComment { isMinimized }
+        }
+      }`,
+      { subjectId: data.node_id },
+    );
+  }
+
   /**
    * Duplicate-fix guard (ported): one deterministic branch per PR head.
    * Returns the open draft PR URL for the branch when one exists, and

@@ -94,6 +94,7 @@ export class FakeRepoHost implements RepoHost {
   reviews: { pr: number; review: PullRequestReviewInput }[] = [];
   issues: { title: string; body: string }[] = [];
   markerComments = new Map<number, { id: number; body: string }>();
+  minimizedComments: number[] = [];
   labels = new Map<number, string[]>();
   nextCommentId = 1;
 
@@ -151,6 +152,9 @@ export class FakeRepoHost implements RepoHost {
     const id = this.nextCommentId++;
     this.markerComments.set(pr, { id, body });
     return id;
+  }
+  async minimizeComment(commentId: number): Promise<void> {
+    this.minimizedComments.push(commentId);
   }
 }
 
