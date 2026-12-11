@@ -224,6 +224,20 @@ describe("GitHubRepoHost", () => {
     expect(await host.findMarkerComment(7, "<!-- nemesis-ci-agent:v1 -->")).toBeNull();
   });
 
+  it("minimizeComment minimizes the issue comment identified by its node id", async () => {
+    const graphql = vi.fn().mockResolvedValue({});
+    const octokit = fakeOctokit((route) => {
+      expect(route).toBe("issues.getComment");
+      return { node_id: "MDExOklzc3VlQ29tbWVudDE=" };
+    });
+    (octokit as unknown as { graphql: typeof graphql }).graphql = graphql;
+    const host = new GitHubRepoHost({ owner: "acme", repo: "widget", octokit });
+    await host.minimizeComment(42);
+    expect(graphql).toHaveBeenCalledWith(expect.stringContaining("minimizeComment"), {
+      subjectId: "MDExOklzc3VlQ29tbWVudDE=",
+    });
+  });
+
   it("createPullRequest passes draft flag and base/head", async () => {
     const seen: { route: string; params: Record<string, unknown> }[] = [];
     const octokit = fakeOctokit((route, params) => {

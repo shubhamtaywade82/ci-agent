@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderInlineComment } from "../src/review-body.js";
+import { renderInlineComment, renderReviewBody } from "../src/review-body.js";
 import { runReview, MARKER, parseLedger, chunkDiff, buildAnchors, filterReviewableFiles } from "../src/review.js";
 import { FakeLlm, FakeRepoHost, InMemoryAudit, PR, SAMPLE_DIFF, testManifest } from "./fakes.js";
 
@@ -99,6 +99,26 @@ describe("runReview", () => {
     expect(ledger.fingerprints.size).toBe(1);
   });
 
+  it("keeps the ledger machine-readable while hiding it and minimizing the marker comment", async () => {
+    const { host, audit, llm } = setup();
+    llm.queue.push(GOOD);
+    llm.queue.push({ findings: [], summary: "clean" });
+    await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    const marker = host.markerComments.get(PR.number)!;
+    const commentStart = marker.body.indexOf("<!--");
+    const commentEnd = marker.body.indexOf("-->");
+    expect(commentStart).toBeGreaterThanOrEqual(0);
+    expect(commentEnd).toBeGreaterThan(commentStart);
+    const visible = marker.body.slice(0, commentStart) + marker.body.slice(commentEnd + "-->".length);
+    expect(visible).not.toContain("last-run:");
+    expect(visible).not.toContain("fingerprints:");
+    expect(visible).not.toContain("reviewed-heads:");
+    const ledger = parseLedger(marker.body);
+    expect(ledger.fingerprints.size).toBe(1);
+    expect(ledger.reviewedHeads).toEqual([{ kind: "correctness", sha: PR.headSha }]);
+    expect(host.minimizedComments).toContain(marker.id);
+  });
+
   it("dedupes findings already recorded in the ledger", async () => {
     const { host, audit, llm } = setup();
     llm.queue.push(GOOD);
@@ -123,6 +143,36 @@ describe("runReview", () => {
     llm.queue.push(GOOD);
     await runReview(PR, { host, llm, audit, manifest: testManifest() });
     expect(llm.calls[0]!.system).toContain("UNTRUSTED DATA");
+  });
+
+  it("tells the model to report only defects the diff introduces or worsens", async () => {
+    const { host, audit, llm } = setup();
+    llm.queue.push(GOOD);
+    await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(llm.calls[0]!.system).toContain("introduces or worsens");
+  });
+});
+
+describe("renderReviewBody", () => {
+  const finding = {
+    path: "src/math.ts",
+    line: 2,
+    severity: "major" as const,
+    message: "return value changed silently",
+  };
+
+  it("states the finding count once and lists the finding", () => {
+    const body = renderReviewBody([finding], 4, [], { inline: true });
+    expect(body.match(/1 finding\(s\)/g)).toHaveLength(1);
+    expect(body).toContain("src/math.ts:2");
+    expect(body).toContain("return value changed silently");
+  });
+
+  it("explains the body-only fallback when inline comments cannot be placed", () => {
+    const body = renderReviewBody([finding], 4, [], { inline: false });
+    expect(body.match(/1 finding\(s\)/g)).toHaveLength(1);
+    expect(body).toContain("could not be placed");
+    expect(body).toContain("return value changed silently");
   });
 });
 

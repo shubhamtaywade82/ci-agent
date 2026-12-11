@@ -19,7 +19,7 @@ Many repo policy manifests. Many toolchain adapters. Zero repo-specific agent lo
 | --- | --- |
 | `packages/core` | Repo-agnostic orchestrators (review / fix / scan), policy engine (fail-closed, autonomy ceilings, path allow/deny globs, budgets), manifest, JSON schemas (Ajv), unified-diff parser with right-side anchoring, evidence minimizer, audit JSONL, task router. **No adapter SDKs** — enforced by `packages/core/test/architecture.test.ts`. |
 | `packages/ollama-cloud` | The only package coupled to `@nemesis-oss/ollama-sdk` (`OllamaClient`, Bearer auth, timeout/retry). The SDK fail-fasts `format` on cloud endpoints, so JSON is enforced via prompt + client-side Ajv validation — fail-closed. |
-| `packages/github` | Octokit `RepoHost` + GitHub Actions `CiProvider` (failed-job log zip, Git Data API commits, COMMENT-only reviews, marker-comment ledger). |
+| `packages/github` | Octokit `RepoHost` + GitHub Actions `CiProvider` (failed-job log zip, Git Data API commits, COMMENT-only reviews, hidden/minimized marker-comment ledger). |
 | `packages/toolchains` | Detection registry (npm/pnpm/yarn/bun/uv/poetry/pip/go/cargo/maven/gradle/dotnet/docker/terraform/make) + JUnit/lcov/SARIF parsers. |
 | `packages/cli` | CLI (`ci-agent init | validate | doctor | run`), composition root, exit-code contract. |
 | `action/` | GitHub Action (`node24`, pre-bundled `dist/index.js` — no runtime `npm install`; docs, per-toolchain example manifests and an external fixture under `action/`). |
@@ -28,8 +28,9 @@ Many repo policy manifests. Many toolchain adapters. Zero repo-specific agent lo
 
 - **PR review:** reads changed-file patches through the GitHub API, filters
   protected paths, chunks context, validates structured findings, checks reported
-  files and added lines, deduplicates via a marker-comment ledger, and posts one
-  COMMENT review. Each finding is an inline comment on its line. An issue that
+  files and added lines, deduplicates via a marker-comment ledger (its machine
+  fields are hidden and the comment is minimized in the conversation), and posts
+  one COMMENT review. Each finding is an inline comment on its line. An issue that
   spans consecutive added lines is a multi-line comment, and a range that includes
   an unchanged line falls back to its first line. The review is pinned to the head
   SHA the diff was built from. If GitHub rejects the inline comments, the same

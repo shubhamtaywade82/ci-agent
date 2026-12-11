@@ -35,15 +35,13 @@ export function renderReviewBody(
   const header = `Reviewed ${chunks} diff chunk(s); ${fresh.length} finding(s).`;
   const inlineNote = options.inline
     ? []
-    : ["Inline comments could not be placed on the diff, so the findings are listed here.", ""];
+    : ["Inline comments could not be placed on the diff, so the findings are listed here:", ""];
   return [
     "### nemesis ci-agent — review",
     "",
     header,
     "",
     ...inlineNote,
-    `${fresh.length} finding(s):`,
-    "",
     ...kept,
     "",
     coverage,
