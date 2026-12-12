@@ -31,6 +31,12 @@ on:
         default: "latest"
         type: choice
         options: ["latest", "next", "beta"]
+      log_level:
+        description: "npm log level for the publish step (verbose or silly shows OIDC exchange errors)"
+        required: false
+        default: "notice"
+        type: choice
+        options: ["notice", "verbose", "silly"]
 
 permissions:
   contents: write
@@ -60,6 +66,7 @@ jobs:
     uses: ./.github/workflows/publish.yml
     with:
       tag: ${{ inputs.tag || 'latest' }}
+      log_level: ${{ inputs.log_level || 'notice' }}
     permissions:
       contents: read
       id-token: write
