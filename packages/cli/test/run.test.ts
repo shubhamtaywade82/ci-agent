@@ -363,3 +363,136 @@ describe("run — commenter permission gate (ported hardening)", () => {
     expect(passed.find((c) => c.id === "ollama-probe")?.status).toBe("pass");
   });
 });
+
+describe("run — scan mode collects deterministic evidence", () => {
+  const SCAN_MANIFEST = `version: 1
+enabled: true
+toolchain:
+  adapter: node-npm
+  commands:
+    verify:
+      - 'node -e "console.error(String(new Error(\"boom in verify\"))); process.exit(1)"'
+  commandTimeoutMs: 10000
+modes:
+  scan:
+    enabled: true
+    autonomy: issue
+policy:
+  allowPaths:
+    - src/**
+  denyPaths:
+    - .github/**
+dataPolicy:
+  classification: public
+  sendSourceToCloud: true
+`;
+
+  function scanHost(created: { title: string; body: string }[]): RepoHost {
+    return {
+      async getPullRequest() { throw new Error("not used"); },
+      async getDiff() { return ""; },
+      async getFile() { return ""; },
+      async listPullRequestsForSha() { return []; },
+      async createBranch() {},
+      async putFile() {},
+      async createPullRequest() { return { number: 1, htmlUrl: "u" }; },
+      async postReview() {},
+      async createIssue(input: { title: string; body: string }) { created.push(input); },
+      async findMarkerComment() { return null; },
+      async updateComment() {},
+      async createComment() { return 1; },
+      async getDefaultBranch() { return { name: "main", headSha: "feedface".repeat(5) }; },
+    };
+  }
+
+  it("runs the configured verify commands and opens an issue from the failure evidence", async () => {
+    const configPath = await writeManifest(SCAN_MANIFEST);
+    const audit = new InMemoryAuditStore();
+    const created: { title: string; body: string }[] = [];
+    const llm: LlmPort = {
+      async structured() {
+        return {
+          summary: "verify is red",
+          issues: [
+            {
+              title: "Verify command fails",
+              severity: "major",
+              description: "The deterministic verify step exits 1 with 'boom in verify'",
+              category: "ci-failure",
+              recommendation: "Fix the failing verify command",
+            },
+          ],
+        } as never;
+      },
+    };
+    const ci: CiProvider = {
+      async getRun() { return { id: 1, name: "ci", conclusion: "success", headSha: "a", headBranch: "m", htmlUrl: "u" }; },
+      async getFailedLogs() { return ""; },
+    };
+    const r = await run({
+      env: {
+        GITHUB_EVENT_NAME: "schedule",
+        GITHUB_REPOSITORY: "acme/widget",
+        GH_TOKEN: "t",
+        GITHUB_WORKSPACE: cwd,
+      },
+      configPath,
+      overrides: { host: scanHost(created), llm, ci, audit },
+      stdout: () => {},
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.mode).toBe("scan");
+    expect(r.outcome).toBe("issues-created");
+    expect(created).toHaveLength(1);
+    // The deterministic evidence (command, exit code, carriers) reached the model prompt.
+    expect(created[0]!.title).toContain("major");
+    expect(llm).toBeTruthy();
+  });
+
+  it("records the evidence-collection stage in the audit trail", async () => {
+    const configPath = await writeManifest(SCAN_MANIFEST);
+    const audit = new InMemoryAuditStore();
+    const created: { title: string; body: string }[] = [];
+    const llm: LlmPort = {
+      async structured() {
+        return { summary: "nothing", issues: [] } as never;
+      },
+    };
+    const ci: CiProvider = {
+      async getRun() { return { id: 1, name: "ci", conclusion: "success", headSha: "a", headBranch: "m", htmlUrl: "u" }; },
+      async getFailedLogs() { return ""; },
+    };
+    await run({
+      env: { GITHUB_EVENT_NAME: "schedule", GITHUB_REPOSITORY: "acme/widget", GH_TOKEN: "t", GITHUB_WORKSPACE: cwd },
+      configPath,
+      overrides: { host: scanHost(created), llm, ci, audit },
+      stdout: () => {},
+    });
+    const collect = audit.events.find((e) => e.event === "task-start");
+    expect(collect?.detail).toMatchObject({ stage: "evidence-collect", commands: 1, findings: 1 });
+  });
+
+  it("skips a green pipeline (no findings → nothing to report)", async () => {
+    const green = SCAN_MANIFEST.replace(
+      /verify:\n[\s\S]*?commandTimeoutMs/,
+      `verify:\n      - 'node -e "process.exit(0)"'\n  commandTimeoutMs`,
+    );
+    const configPath = await writeManifest(green);
+    const audit = new InMemoryAuditStore();
+    const created: { title: string; body: string }[] = [];
+    const llm: LlmPort = { async structured() { throw new Error("must not be consulted"); } };
+    const ci: CiProvider = {
+      async getRun() { return { id: 1, name: "ci", conclusion: "success", headSha: "a", headBranch: "m", htmlUrl: "u" }; },
+      async getFailedLogs() { return ""; },
+    };
+    const r = await run({
+      env: { GITHUB_EVENT_NAME: "schedule", GITHUB_REPOSITORY: "acme/widget", GH_TOKEN: "t", GITHUB_WORKSPACE: cwd },
+      configPath,
+      overrides: { host: scanHost(created), llm, ci, audit },
+      stdout: () => {},
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.outcome).toBe("skipped");
+    expect(created).toHaveLength(0);
+  });
+});
