@@ -1,4 +1,4 @@
-// NEMESIS T1.3 — CI parity.
+// SPEC T1.3 — CI parity.
 //
 // CI must run the same verification commands as the full local release
 // validation. The comparison is mechanical: expand `verify:release` from
@@ -75,7 +75,7 @@ function verificationCommands(steps: readonly string[]): string[] {
   return [...new Set(commands)].sort();
 }
 
-describe("NEMESIS T1.3 — CI runs the full local release validation", () => {
+describe("SPEC T1.3 — CI runs the full local release validation", () => {
   it("invokes the verify:release script itself", () => {
     const steps = workflowRunSteps(workflow);
     expect(steps.some((step) => /^npm run verify:release(\s|$)/.test(step))).toBe(true);
