@@ -30,11 +30,11 @@ jobs:
           persist-credentials: false
 
       - name: ci-agent validate
-        uses: shubhamtaywade82/ci-agent@<full-commit-sha>
+        uses: shubhamtaywade82/ci-agent/action@<full-commit-sha>
         with:
           mode: validate
 
       - name: ci-agent doctor
-        uses: shubhamtaywade82/ci-agent@<full-commit-sha>
+        uses: shubhamtaywade82/ci-agent/action@<full-commit-sha>
         with:
           mode: doctor
