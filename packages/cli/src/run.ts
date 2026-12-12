@@ -31,12 +31,12 @@ import {
   runIssueFix,
   runReview,
   runFix,
-  runScan,
   DEFAULT_MANIFEST,
 } from "@nemesis-oss/ci-agent-core";
 import type { AgentManifest, LlmPort, RepoHost, CiProvider, AuditStore, ReviewRequest } from "@nemesis-oss/ci-agent-core";
 import { composeEvent, loadPayload, parseRepo, readGithubEnv } from "./env.js";
 import { resolveModel, type EnvLike } from "./model-env.js";
+import { runScanPipeline } from "./scan-pipeline.js";
 
 /** Permission levels that may trigger the advisory pipeline by comment. */
 const WRITE_ROLES = new Set(["admin", "maintain", "write"]);
@@ -239,25 +239,17 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
     }
 
     if (task.mode === "scan") {
-      const r = await runScan(
-        {
-          repo: event.repository,
-          sha: task.sha,
-          profile: { adapter: "unknown", commands: { verify: [] }, packageRoots: [] },
-          commands: [],
-          reports: {},
-          metrics: {},
-          findings: [],
-        },
-        {
-          llm,
-          audit,
-          manifest,
-          createIssue: async (input) => {
-            await host.createIssue({ title: input.title, body: input.body });
-          },
-        },
-      );
+      // Deterministic evidence collection first (manifest commands only),
+      // then the model clusters the outcomes into prioritized issues.
+      const r = await runScanPipeline({
+        host,
+        llm,
+        audit,
+        manifest,
+        repo: event.repository,
+        fallbackSha: task.sha,
+        workspace: env.workspace ?? process.cwd(),
+      });
       say(`scan: outcome=${r.outcome} issues=${r.issues}${r.reason ? ` reason=${r.reason}` : ""}`);
       return { exitCode: r.outcome === "aborted" ? 1 : 0, mode: "scan", outcome: r.outcome, reason: r.reason };
     }
