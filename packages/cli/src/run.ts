@@ -95,7 +95,7 @@ export async function run(opts: RunOptions = {}): Promise<RunResult> {
   }
 
   if (source.CI_AGENT_VALIDATE_ONLY === "1") {
-    say("Nemesis CI Agent configuration is valid.");
+    say("CI Agent configuration is valid.");
     return { exitCode: 0, mode: "validate", outcome: "valid" };
   }
 
