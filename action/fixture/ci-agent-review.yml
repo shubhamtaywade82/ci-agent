@@ -51,7 +51,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Run ci-agent (review, COMMENT-only)
-        uses: shubhamtaywade82/ci-agent@<full-commit-sha>
+        uses: shubhamtaywade82/ci-agent/action@<full-commit-sha>
         with:
           mode: review
           pr-number: ${{ github.event.client_payload.pr_number || inputs.pr-number }}

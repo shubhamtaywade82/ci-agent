@@ -17,7 +17,7 @@ aliases, not security pins. The workflow invoking this Action should live on
 your default branch (trusted workflow code) and read PR data through the API.
 
 ```yaml
-- uses: shubhamtaywade82/ci-agent@<full-commit-sha>   # recommended
+- uses: shubhamtaywade82/ci-agent/action@<full-commit-sha>   # recommended
 ```
 
 ## Modes
@@ -28,7 +28,7 @@ your default branch (trusted workflow code) and read PR data through the API.
 | `review` | One COMMENT-only review of a PR (fork/draft PRs are explicit skips, never failures) | `pr-number`; `expected-head-sha` when triggered by `repository_dispatch` |
 | `fix` | Bounded draft fix for a failed CI run (same-repo PR, opt-in label, unchanged head, attempt budget) | `pr-number` + `workflow-run-id` |
 | `fix-issue` | Bounded draft fix for a reported open issue (attempt ledger, policy guards, untrusted delimiters) | optional `issue-number` |
-| `scan` | Improvement scan → deduplicated issues | schedule or dispatch event |
+| `scan` | Evidence-backed improvement scan: runs the manifest's toolchain commands, then opens deduplicated issues (capped by `modes.scan.maxFindings`) | schedule or dispatch event |
 | `doctor` | Adoption pre-flight checks (with optional live canary when `probe: true`) | nothing (no token needed unless `probe: true`) |
 | `validate` | Manifest validation only, fail-closed | nothing (no token needed) |
 
@@ -45,7 +45,7 @@ never commits to a contributor branch and never merges.
 | `pr-number` | — | Pull request number (`review` / `fix`) |
 | `expected-head-sha` | — | Expected PR head SHA from a trusted dispatcher (`review` via `repository_dispatch`; shape-checked, verified against the live PR before any cloud consultation) |
 | `workflow-run-id` | — | Failed workflow run id (`fix`) |
-| `issue-number` | — | Issue number (`fix-issue`; empty selects lowest-numbered open issue) |
+| `issue-number` | — | Issue number (`fix-issue`; empty picks the highest-priority open issue carrying the opt-in label) |
 | `review-kind` | — | Focused review scope: `correctness \| security \| testing \| architecture \| performance \| maintainability \| documentation \| custom` |
 | `review-instruction` | — | Custom focus instruction when `review-kind: custom` (<= 500 chars; passed via env) |
 | `probe` | `false` | Run live Ollama Cloud connectivity canary inside `doctor` mode |
@@ -92,11 +92,13 @@ permissions:
 |---|---|---|
 | `OLLAMA_API_KEY` | Secret | any model-backed mode (review/fix/scan) |
 | `OLLAMA_MODEL_REVIEW` / `_FIX` / `_SCAN` | Repository variable | model tags |
-| `CI_AGENT_APP_ID` + `CI_AGENT_APP_PRIVATE_KEY` | Variable / Secret | autofix (App installation token minted by the caller workflow) |
+| `CI_AGENT_APP_ID` + `CI_AGENT_APP_PRIVATE_KEY` | Variable / Secret | autofix and issue-driven draft fixes (App installation token minted by the caller workflow) |
 
 Autofix also needs a repository label (default `nemesis:autofix`) applied to
-the PR as the explicit opt-in. Install the GitHub App with Actions: read,
-Contents: write, Issues: read, Pull requests: write.
+the PR (or, for `fix-issue`, to the issue) as the explicit opt-in. Install the
+GitHub App with Actions: read, Contents: write, Issues: write, Pull requests:
+write — the issue-driven fix posts attempt comments on the issue and pushes
+the draft PR branch with the installation token.
 
 ## Events
 
@@ -113,6 +115,7 @@ diffs/logs enter as data through the GitHub API. Supported caller patterns:
 
 - Sample `.nemesis/ci-agent.yml` manifests per toolchain: [`examples/`](examples/) — npm, pnpm, Bun, Ruby, Go, Cargo, monorepo.
 - A ready-to-copy external caller workflow that uses this Action **without cloning this repository**: [`fixture/`](fixture/).
+- The self-improvement loop (scheduled scan → issues → opt-in issue-driven draft fix PRs): [`fixture/ci-agent-improve.yml`](fixture/ci-agent-improve.yml).
 
 ## First-run flow
 
