@@ -44,8 +44,11 @@ Many repo policy manifests. Many toolchain adapters. Zero repo-specific agent lo
   PR/head SHA prevents duplicate draft fixes. It never commits to the contributor
   branch or merges.
 - **Improvement scan:** executes only explicitly configured deterministic commands
-  (allowlisted environment, timeouts, redaction), records outcomes, asks the model
-  to rank evidence-backed priorities and opens deduplicated issues.
+  (install → verify[] → lint, shell-free argv, `toolchain.passEnv` allowlist,
+  `toolchain.commandTimeoutMs` timeout, redacted tail-capped output), records the
+  outcomes as bounded findings — a green pipeline opens nothing — and asks the
+  model to rank evidence-backed priorities into deduplicated issues capped by
+  `modes.scan.maxFindings`.
 - **Auditing:** JSONL records (mode 0600) include evidence hashes and decision
   metadata, never raw source or credential values.
 - **Policy:** strict versioned YAML, canonical-path enforcement, allow/deny paths,

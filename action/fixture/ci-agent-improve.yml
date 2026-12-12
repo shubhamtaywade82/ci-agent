@@ -1,0 +1,146 @@
+# External caller template: the ci-agent improve loop (scan → issues → draft fix PRs).
+#
+# Copy this file into a DIFFERENT repository as
+# .github/workflows/ci-agent-improve.yml — it consumes the published Action
+# and never clones the ci-agent repository.
+#
+# The loop, end to end:
+#   1. scan (weekly): runs ONLY the manifest's toolchain commands
+#      (install → verify[] → lint) with a minimal environment, records the
+#      outcomes as bounded evidence, and asks the model to cluster them into
+#      prioritized issues. A green pipeline opens nothing.
+#   2. a human triages the issues and adds the opt-in label
+#      (`nemesis:autofix` by default) to authorize a repair attempt —
+#      the label is the human decision gate, never automated.
+#   3. fix-issue (scheduled/dispatched): picks the highest-priority open
+#      issue that carries the opt-in label, extracts implicated paths,
+#      consults the model, and opens a DRAFT PR against the default branch
+#      (attempt budget, policy allow/deny paths, whole-file patches only,
+#      never merged).
+#
+# Setup before first run:
+#   1. A validated `.nemesis/ci-agent.yml` with toolchain.commands and
+#      modes.fix (autonomy: draft-pr, optInLabel) and modes.scan (autonomy:
+#      issue) — see action/examples/ for per-toolchain samples.
+#   2. Secrets/variables: OLLAMA_API_KEY (secret), OLLAMA_MODEL_SCAN and
+#      OLLAMA_MODEL_FIX (variables).
+#   3. For fix-issue: a GitHub App with Actions: read, Contents: write,
+#      Issues: write, Pull requests: write installed on this repository;
+#      store its id in CI_AGENT_APP_ID (variable) and its private key in
+#      CI_AGENT_APP_PRIVATE_KEY (secret). A short-lived installation token
+#      is minted per run — default GITHUB_TOKEN is never used for fix
+#      commits because those do not trigger downstream workflows.
+#   4. Create the opt-in label (e.g. `nemesis:autofix`) in the repository.
+#
+# Pin the Action to a full commit SHA (recommended) or reviewed release tag.
+
+name: ci-agent improve loop
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"    # weekly scan
+    - cron: "23 4 * * 2-6"  # weekday fix-issue attempts
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Which half of the loop to run"
+        type: choice
+        default: scan
+        options: [scan, fix-issue]
+      issue_number:
+        description: "Issue number for fix-issue (empty = highest-priority opted-in issue)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ci-agent-improve
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: improvement scan (Ollama Cloud)
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '17 3 * * 1') ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'scan')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # The scan executes the manifest's toolchain commands in this
+      # checkout, so no PR/actor credentials must survive it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run ci-agent (scan)
+        uses: shubhamtaywade82/ci-agent/action@<full-commit-sha>
+        with:
+          mode: scan
+          github-token: ${{ github.token }}
+          ollama-api-key: ${{ secrets.OLLAMA_API_KEY }}
+          model-scan: ${{ vars.OLLAMA_MODEL_SCAN }}
+      - name: Upload scan audit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ci-agent-audit-scan
+          path: .nemesis/audit.jsonl
+          if-no-files-found: ignore
+
+  fix-issue:
+    name: issue-driven draft fix (Ollama Cloud)
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '23 4 * * 2-6') ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'fix-issue')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Trusted default-branch tooling only; the manifest policy gates what
+      # the draft PR may touch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Check required credentials
+        id: guard
+        env:
+          CI_AGENT_APP_ID: ${{ vars.CI_AGENT_APP_ID }}
+          CI_AGENT_APP_PRIVATE_KEY: ${{ secrets.CI_AGENT_APP_PRIVATE_KEY }}
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+        run: |
+          if [ -n "${CI_AGENT_APP_ID:-}" ] && [ -n "${CI_AGENT_APP_PRIVATE_KEY:-}" ] && [ -n "${OLLAMA_API_KEY:-}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::fix-issue skipped; configure CI_AGENT_APP_ID, CI_AGENT_APP_PRIVATE_KEY and OLLAMA_API_KEY."
+          fi
+      # App installation token: branch/commit/PR creation must trigger the
+      # follow-up CI run on the draft PR, which GITHUB_TOKEN cannot do.
+      - name: Create short-lived GitHub App token
+        if: steps.guard.outputs.available == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ vars.CI_AGENT_APP_ID }}
+          private-key: ${{ secrets.CI_AGENT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - name: Run ci-agent (fix-issue, draft PR)
+        if: steps.guard.outputs.available == 'true'
+        uses: shubhamtaywade82/ci-agent/action@<full-commit-sha>
+        with:
+          mode: fix-issue
+          issue-number: ${{ inputs.issue_number }}
+          github-token: ${{ steps.app-token.outputs.token }}
+          ollama-api-key: ${{ secrets.OLLAMA_API_KEY }}
+          model-fix: ${{ vars.OLLAMA_MODEL_FIX }}
+      - name: Upload fix-issue audit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ci-agent-audit-fix-issue
+          path: .nemesis/audit.jsonl
+          if-no-files-found: ignore

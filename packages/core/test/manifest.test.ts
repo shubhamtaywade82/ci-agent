@@ -91,3 +91,43 @@ describe("parseManifest", () => {
     expect(() => parseManifest("just a string")).toThrow(/object/);
   });
 });
+
+describe("parseManifest — scan evidence collection fields", () => {
+  it("parses toolchain.commandTimeoutMs and toolchain.passEnv", () => {
+    const m = parse(
+      BASE + `toolchain:
+  commandTimeoutMs: 600000
+  passEnv:
+    - NODE_OPTIONS
+`,
+    );
+    expect(m.toolchain.commandTimeoutMs).toBe(600000);
+    expect(m.toolchain.passEnv).toEqual(["NODE_OPTIONS"]);
+  });
+
+  it("defaults to a conservative 120s timeout and an empty passEnv allowlist", () => {
+    const m = parse("version: 1\n");
+    expect(m.toolchain.commandTimeoutMs).toBe(120000);
+    expect(m.toolchain.passEnv).toEqual([]);
+  });
+
+  it("rejects a non-positive command timeout", () => {
+    expect(() => parse(BASE + "toolchain:\n  commandTimeoutMs: 0\n")).toThrow(/commandTimeoutMs/);
+    expect(() => parse(BASE + "toolchain:\n  commandTimeoutMs: -5\n")).toThrow(/commandTimeoutMs/);
+  });
+
+  it("rejects a non-string passEnv entry", () => {
+    expect(() => parse(BASE + "toolchain:\n  passEnv:\n    - 123\n")).toThrow(/passEnv/);
+  });
+
+  it("parses modes.scan.maxFindings and enforces the budget", () => {
+    const m = parse("version: 1\nmodes:\n  scan:\n    maxFindings: 3\n");
+    expect(m.modes.scan.maxFindings).toBe(3);
+    expect(() => parse("version: 1\nmodes:\n  scan:\n    maxFindings: 0\n")).toThrow(/maxFindings/);
+  });
+
+  it("defaults the scan issue budget to 15", () => {
+    const m = parse("version: 1\n");
+    expect(m.modes.scan.maxFindings).toBe(15);
+  });
+});

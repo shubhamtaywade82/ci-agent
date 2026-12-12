@@ -38,6 +38,7 @@ export interface ManifestModes {
     schedule: "off" | "daily" | "weekly";
     autonomy: Autonomy;
     signals: string[];
+    maxFindings: number; // output budget: max issues opened per scan run
   };
   triage: {
     enabled: boolean;
@@ -60,6 +61,8 @@ export interface AgentManifest {
       lint?: string;
       formatCheck?: string;
     };
+    commandTimeoutMs: number; // per-command timeout (ms) for scan evidence
+    passEnv: string[]; // env scan commands may read beyond PATH/HOME/TMPDIR
   };
   modes: ManifestModes;
   policy: {
@@ -92,6 +95,8 @@ export const DEFAULT_MANIFEST: AgentManifest = {
   toolchain: {
     adapter: "auto",
     commands: {},
+    commandTimeoutMs: 120_000,
+    passEnv: [],
   },
   modes: {
     review: {
@@ -116,6 +121,7 @@ export const DEFAULT_MANIFEST: AgentManifest = {
       enabled: true,
       schedule: "weekly",
       autonomy: "issue",
+      maxFindings: 15,
       signals: [
         "ci-failure",
         "static-analysis",
@@ -226,6 +232,8 @@ export function parseManifest(input: unknown): AgentManifest {
         cmds.formatCheck = c.formatCheck as never;
       }
     }
+    if (t.commandTimeoutMs !== undefined) m.toolchain.commandTimeoutMs = requirePositiveInt(t.commandTimeoutMs, "toolchain.commandTimeoutMs");
+    if (t.passEnv !== undefined) m.toolchain.passEnv = requireStringArray(t.passEnv, "toolchain.passEnv");
   }
 
   // modes
@@ -274,6 +282,7 @@ export function parseManifest(input: unknown): AgentManifest {
           m.modes.scan.schedule = s.schedule as "off" | "daily" | "weekly";
         }
         if (s.signals !== undefined) m.modes.scan.signals = requireStringArray(s.signals, "modes.scan.signals");
+        if (s.maxFindings !== undefined) m.modes.scan.maxFindings = requirePositiveInt(s.maxFindings, "modes.scan.maxFindings");
       } else {
         if (s.enabled !== undefined) m.modes.triage.enabled = requireBool(s.enabled, "modes.triage.enabled");
       }

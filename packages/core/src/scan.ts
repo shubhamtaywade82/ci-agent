@@ -106,6 +106,10 @@ export async function runScan(
 
   const result = raw as { summary: string; issues: { title: string; severity: string; description: string; category: string; recommendation: string }[] };
 
+  // Output budget: the model may propose many issues; the manifest decides
+  // how many may be opened per run. Truncation is deterministic (list order).
+  const capped = result.issues.slice(0, manifest.modes.scan.maxFindings);
+
   await audit.append({
     at: new Date().toISOString(),
     repo: evidence.repo,
@@ -116,7 +120,7 @@ export async function runScan(
     inputHash,
     outputHash: sha256(JSON.stringify(result)),
     usage: (raw as { __usage?: Record<string, unknown> }).__usage,
-    detail: { issues: result.issues.length },
+    detail: { issues: result.issues.length, opened: capped.length, budget: manifest.modes.scan.maxFindings },
   });
 
   if (result.issues.length === 0) {
@@ -145,7 +149,7 @@ export async function runScan(
     return { outcome: "aborted", issues: 0, reason: decision.reasons.join("; ") };
   }
 
-  for (const issue of result.issues) {
+  for (const issue of capped) {
     // Issue identity keys on the evidence backing the issue (not the repo
     // SHA) so an unresolved failure does not open a fresh issue every run —
     // dedupe is the adapter's marker-comment/issue search responsibility,
@@ -173,10 +177,10 @@ export async function runScan(
     task,
     event: "action-applied",
     outcome: "success",
-    detail: { issues: result.issues.length },
+    detail: { issues: capped.length },
   });
 
-  return { outcome: "issues-created", issues: result.issues.length };
+  return { outcome: "issues-created", issues: capped.length };
 }
 
 function renderEvidence(evidence: EvidenceBundle): string {

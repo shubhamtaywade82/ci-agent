@@ -7,6 +7,7 @@ export * from "./fingerprint.js";
 export * from "./policy.js";
 export * from "./diff.js";
 export * from "./evidence.js";
+export * from "./scan-evidence.js";
 export * from "./audit.js";
 export * from "./review-request.js";
 export * from "./review-gate.js";
