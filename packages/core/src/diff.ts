@@ -1,5 +1,5 @@
 /**
- * Minimal unified-diff parser for the review pipeline.
+ * Minimal unified-diff parser and anchor helpers for the review pipeline.
  *
  * Supports: file headers with old/new paths, hunks with line numbers,
  * context/+/- lines, `\ No newline at end of file`. Binary and mode-change
@@ -120,8 +120,8 @@ function stripAbPrefix(s: string): string {
 }
 
 /**
- * Right-side line numbers for a hunk: the set of NEW file line numbers
- * touched by `+` lines, including context lines (reviewable positions).
+ * Right-side added lines for a hunk: new-file line number -> content of each
+ * `+` line. Context lines are not anchors; findings must attach to added lines.
  */
 export function hunkRightLines(hunk: DiffHunk): Map<number, string> {
   const map = new Map<number, string>();
@@ -135,6 +135,22 @@ export function hunkRightLines(hunk: DiffHunk): Map<number, string> {
     }
   }
   return map;
+}
+
+/**
+ * Right-side added-line content per file: new-file line number -> content.
+ * Only `+` lines are anchors; context lines are pre-existing code.
+ */
+export function buildAnchorLines(diff: string): Map<string, Map<number, string>> {
+  const anchors = new Map<string, Map<number, string>>();
+  for (const file of parseUnifiedDiff(diff).files) {
+    const lines = new Map<number, string>();
+    for (const hunk of file.hunks) {
+      for (const [lineNo, content] of hunkRightLines(hunk)) lines.set(lineNo, content);
+    }
+    anchors.set(file.path, lines);
+  }
+  return anchors;
 }
 
 /**
@@ -164,7 +180,7 @@ export const MAX_RANGE_LINES = 50;
  * the finding is reported at `line` alone.
  */
 export function resolveEndLine(
-  anchors: ReadonlySet<number>,
+  anchors: ReadonlySet<number> | ReadonlyMap<number, unknown>,
   line: number,
   endLine: number | undefined,
 ): number | undefined {
@@ -175,4 +191,29 @@ export function resolveEndLine(
     if (!anchors.has(current)) return undefined;
   }
   return endLine;
+}
+
+const MIN_QUOTE_CHARS = 8;
+
+/** Collapse whitespace so indentation or wrapping does not defeat the check. */
+const normalizeQuote = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/**
+ * Resolve the cited line against added-line content. A usable quote is
+ * authoritative: a unique match relocates a wrong line, and no unique match
+ * drops the finding rather than trusting a valid-but-unrelated line. Without
+ * a usable quote, fall back to the existing line filter.
+ */
+export function resolveAnchoredLine(
+  finding: { line: number; quote?: string },
+  fileLines: ReadonlyMap<number, string>,
+): number | undefined {
+  const quote = finding.quote ? normalizeQuote(finding.quote) : "";
+  if (quote.length < MIN_QUOTE_CHARS) {
+    return fileLines.has(finding.line) ? finding.line : undefined;
+  }
+  const cited = fileLines.get(finding.line);
+  if (cited !== undefined && normalizeQuote(cited).includes(quote)) return finding.line;
+  const matches = [...fileLines.entries()].filter(([, content]) => normalizeQuote(content).includes(quote));
+  return matches.length === 1 ? matches[0]![0] : undefined;
 }
