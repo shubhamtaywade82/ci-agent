@@ -20,6 +20,11 @@ on:
         required: false
         type: string
         default: "latest"
+      log_level:
+        description: "npm log level for the publish step; verbose or silly surfaces OIDC exchange errors"
+        required: false
+        type: string
+        default: "notice"
 
 permissions:
   contents: read
@@ -121,20 +126,29 @@ jobs:
       - name: Pin npm for trusted publishing
         run: npm install -g npm@^11.21.0
 
-      - name: Validate dist-tag
+      - name: Validate publish inputs
         env:
           NPM_DIST_TAG: ${{ inputs.tag || 'latest' }}
+          NPM_LOG_LEVEL: ${{ inputs.log_level || 'notice' }}
         run: |
           set -euo pipefail
           if [[ ! "$NPM_DIST_TAG" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
             echo "::error::Invalid npm dist-tag '$NPM_DIST_TAG'. Refusing to publish."
             exit 1
           fi
+          case "$NPM_LOG_LEVEL" in
+            silent|error|warn|notice|http|info|verbose|silly) ;;
+            *)
+              echo "::error::Invalid npm log level '$NPM_LOG_LEVEL'. Refusing to publish."
+              exit 1
+              ;;
+          esac
 
       - name: Publish the verified tarballs in order (trusted publishing)
         working-directory: release-artifacts
         env:
           NPM_DIST_TAG: ${{ inputs.tag || 'latest' }}
+          NPM_LOG_LEVEL: ${{ inputs.log_level || 'notice' }}
         run: |
           set -euo pipefail
           # Re-running is safe: a version already on npm is skipped instead of failing E409.
@@ -146,5 +160,5 @@ jobs:
               echo "skip $name@$version (already published)"
               continue
             fi
-            npm publish "./$file" --access public --provenance --tag "$NPM_DIST_TAG" --ignore-scripts
+            npm publish "./$file" --access public --provenance --tag "$NPM_DIST_TAG" --loglevel "$NPM_LOG_LEVEL" --ignore-scripts
           done 3< ORDER
