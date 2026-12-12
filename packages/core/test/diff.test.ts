@@ -61,7 +61,7 @@ describe("hunkRightLines / hunkLeftLines", () => {
 
   it("right-side map holds added lines at new line numbers", () => {
     const right = hunkRightLines(hunk);
-    // new file: line2 = "return a + b", line5 = "" (blank added), line6 = ANSWER
+    // new file: line2 = "return a + b", line4 = "" (blank added), line5 = ANSWER
     expect(right.get(2)).toBe("  return a + b;");
     expect(right.has(5)).toBe(true);
     expect(right.has(1)).toBe(false); // context line 1 not a `+` line

@@ -74,6 +74,8 @@ export interface ReviewFinding {
   line: number;
   /** Last line of a multi-line issue (see resolveEndLine). */
   endLine?: number;
+  /** Exact snippet from the cited added line; used to verify the anchor. */
+  quote?: string;
   severity: Severity;
   message: string;
   title?: string;

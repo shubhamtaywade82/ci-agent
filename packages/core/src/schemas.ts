@@ -25,6 +25,12 @@ export const REVIEW_RESULT_SCHEMA = {
             description: "Absolute new-file line number shown in the left margin of the diff line.",
           },
           endLine: { type: "integer", minimum: 1 },
+          quote: {
+            type: "string",
+            minLength: 1,
+            maxLength: 500,
+            description: "Exact snippet copied from the added line being cited; used to verify the anchor.",
+          },
           severity: { enum: ["blocker", "major", "minor", "nit", "info"] },
           title: { type: "string", minLength: 1, maxLength: 120 },
           message: { type: "string", minLength: 1, maxLength: 2000 },

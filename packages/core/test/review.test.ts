@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { renderInlineComment, renderReviewBody } from "../src/review-body.js";
 import { runReview, MARKER, parseLedger, chunkDiff, buildAnchors, filterReviewableFiles } from "../src/review.js";
+import { buildAnchorLines } from "../src/diff.js";
 import { FakeLlm, FakeRepoHost, InMemoryAudit, PR, SAMPLE_DIFF, testManifest } from "./fakes.js";
 
 function setup() {
@@ -14,10 +15,21 @@ function setup() {
 
 const GOOD = {
   findings: [
-    { path: "src/math.ts", line: 2, severity: "major", message: "return value changed silently" },
+    { path: "src/math.ts", line: 2, quote: "return a + b", severity: "major", message: "return value changed silently" },
   ],
   summary: "one finding",
 };
+
+const ANCHOR_DIFF = [
+  "diff --git a/src/anchor.ts b/src/anchor.ts",
+  "--- a/src/anchor.ts",
+  "+++ b/src/anchor.ts",
+  "@@ -1,2 +1,4 @@",
+  " context",
+  "+added one",
+  "+added two",
+  " context2",
+].join("\n");
 
 describe("runReview", () => {
   it("posts one COMMENT review with in-diff inline comments", async () => {
@@ -51,6 +63,61 @@ describe("runReview", () => {
     expect(r.findings).toBe(1);
     expect(host.reviews[0]!.review.comments).toHaveLength(1);
     expect(host.reviews[0]!.review.comments[0]!.line).toBe(2);
+  });
+
+  it("relocates a finding to the added line that uniquely matches its quote", async () => {
+    const { host, audit, llm } = setup();
+    host.diffs.set(PR.number, ANCHOR_DIFF);
+    llm.queue.push({
+      findings: [
+        { path: "src/anchor.ts", line: 2, quote: "added   two", severity: "major", message: "quote identifies the next line" },
+      ],
+      summary: "one relocated finding",
+    });
+    const r = await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(r.findings).toBe(1);
+    const review = host.reviews[0]!.review;
+    expect(review.comments).toHaveLength(1);
+    expect(review.comments[0]).toMatchObject({ path: "src/anchor.ts", line: 3, side: "RIGHT" });
+    expect(review.body).toContain("src/anchor.ts:3");
+  });
+
+  it("drops a finding whose quote matches no added line", async () => {
+    const { host, audit, llm } = setup();
+    host.diffs.set(PR.number, ANCHOR_DIFF);
+    llm.queue.push({
+      findings: [
+        { path: "src/anchor.ts", line: 2, quote: "not-in-this-diff", severity: "major", message: "hallucinated quote" },
+      ],
+      summary: "one dropped finding",
+    });
+    const r = await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(r.posted).toBe(false);
+    expect(r.findings).toBe(0);
+    expect(host.reviews).toHaveLength(0);
+  });
+
+  it("drops a finding when its quote matches more than one added line", async () => {
+    const { host, audit, llm } = setup();
+    host.diffs.set(PR.number, [
+      "diff --git a/src/anchor.ts b/src/anchor.ts",
+      "--- a/src/anchor.ts",
+      "+++ b/src/anchor.ts",
+      "@@ -1,1 +1,4 @@",
+      " context",
+      "+duplicate",
+      "+duplicate",
+      "+unique",
+    ].join("\n"));
+    llm.queue.push({
+      findings: [
+        { path: "src/anchor.ts", line: 4, quote: "duplicate", severity: "major", message: "ambiguous quote" },
+      ],
+      summary: "one dropped finding",
+    });
+    const r = await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(r.findings).toBe(0);
+    expect(host.reviews).toHaveLength(0);
   });
 
   it("fails closed when the LLM payload violates the schema", async () => {
@@ -159,6 +226,17 @@ describe("runReview", () => {
     expect(llm.calls[0]!.system).toContain("absolute new-file line number");
     expect(llm.calls[0]!.user).toContain("absolute new-file line number");
   });
+
+  it("requires a quote from the cited added line", async () => {
+    const { host, audit, llm } = setup();
+    llm.queue.push(GOOD);
+    llm.queue.push({ findings: [], summary: "clean" });
+    await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(llm.calls[0]!.system).toContain("`quote`");
+    expect(llm.calls[0]!.system).toContain("at least 8 characters");
+    expect(llm.calls[0]!.user).toContain("Include `quote`");
+    expect(llm.calls[0]!.user).toContain("quote, severity");
+  });
 });
 
 describe("renderReviewBody", () => {
@@ -244,13 +322,18 @@ describe("chunkDiff", () => {
 });
 
 describe("buildAnchors", () => {
-  it("anchors right-side lines per file", () => {
+  it("anchors added lines per file", () => {
     const anchors = buildAnchors(SAMPLE_DIFF);
     const math = anchors.get("src/math.ts")!;
     expect(math.has(2)).toBe(true); // +return a + b;
-    expect(math.has(5)).toBe(true); // +blank
+    expect(math.has(4)).toBe(true); // +blank
+    expect(math.has(5)).toBe(true); // +ANSWER
     expect(math.has(1)).toBe(false); // context-only
     expect(anchors.get("README.md")!.has(1)).toBe(true);
+  });
+
+  it("keeps the added-line content used by quote checks", () => {
+    expect(buildAnchorLines(SAMPLE_DIFF).get("src/math.ts")!.get(2)).toBe("  return a + b;");
   });
 });
 
