@@ -33,7 +33,6 @@ const CONSOLE_ALLOWED = new Set([
 export const LEGACY_LINE_BUDGETS = new Map([
   ["packages/core/src/fix.ts", 370],
   ["packages/core/src/manifest.ts", 390],
-  ["packages/core/src/review.ts", 385],
   ["packages/core/src/types.ts", 365],
   ["packages/github/src/repo-host.ts", 370],
 ]);

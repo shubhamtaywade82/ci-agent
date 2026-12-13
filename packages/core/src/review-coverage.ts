@@ -11,6 +11,29 @@ import type { ReviewChunk } from "./review-chunks.js";
 
 export type CoverageStatus = "complete" | "partial";
 
+/** What happened to this run's candidate findings. Only `confirmed` candidates are posted. */
+export interface VerificationTally {
+  confirmed: number;
+  refuted: number;
+  /** No decidable verdict: schema rejection, unsupported evidence, or an `unverifiable` verdict. */
+  unverifiable: number;
+  /** Dropped unverified because the run's verification budget was spent. */
+  notVerified: number;
+}
+
+export function emptyTally(): VerificationTally {
+  return { confirmed: 0, refuted: 0, unverifiable: 0, notVerified: 0 };
+}
+
+export function addTally(a: VerificationTally, b: VerificationTally): VerificationTally {
+  return {
+    confirmed: a.confirmed + b.confirmed,
+    refuted: a.refuted + b.refuted,
+    unverifiable: a.unverifiable + b.unverifiable,
+    notVerified: a.notVerified + b.notVerified,
+  };
+}
+
 export interface CoverageReport {
   status: CoverageStatus;
   /** Reviewable chunks in the current diff. */
@@ -25,6 +48,8 @@ export interface CoverageReport {
   failed: string[];
   /** Files deliberately not reviewed, with reasons. */
   excluded: string[];
+  /** Verification outcomes for this run's candidate findings. */
+  verification?: VerificationTally;
 }
 
 /** kind -> covered chunk ids. */
@@ -88,6 +113,7 @@ export function buildCoverageReport(input: {
   pending: readonly ReviewChunk[];
   failed: readonly ReviewChunk[];
   excluded: readonly string[];
+  verification?: VerificationTally;
 }): CoverageReport {
   const covered = input.chunks.filter((c) => input.covered.has(c.id)).length;
   return {
@@ -98,5 +124,6 @@ export function buildCoverageReport(input: {
     pending: input.pending.map((c) => c.label),
     failed: input.failed.map((c) => c.label),
     excluded: [...input.excluded],
+    verification: input.verification ?? emptyTally(),
   };
 }
