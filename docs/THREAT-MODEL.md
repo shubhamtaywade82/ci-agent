@@ -15,7 +15,7 @@
 | Duplicate autofix workflow runs | Deterministic branch per PR head SHA; existing draft/orphan branch detection; workflow concurrency |
 | Policy self-modification | `.nemesis/**` is hard-denied for patches regardless of `allowPaths` |
 | Markdown/mention injection via model output | Model text is escaped (`<`, `@`, `![`) before posting comments, issues and PR bodies |
-| Silent review gaps | Comments list every file that was skipped (policy, size, chunk budget) |
+| Silent review gaps | Every change is partitioned into some chunk (no truncation); reviews state COMPLETE/PARTIAL coverage and list pending, failed and intentionally excluded items separately; a PARTIAL head is never recorded as reviewed, so the next run resumes |
 | Comment trigger by under-privileged user | Commenter's repository permission is checked via API (write/maintain/admin required), in addition to the workflow `author_association` filter |
 | Malicious install scripts in the secret-bearing job | `npm ci --ignore-scripts` with a committed lockfile |
 | Oversized review comment rejected by GitHub | Each comment section has a character budget with an explicit "omitted" note |

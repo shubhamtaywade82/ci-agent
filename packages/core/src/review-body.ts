@@ -4,6 +4,7 @@
  */
 import { sanitizeMarkdown } from "./text.js";
 import type { ReviewFinding } from "./types.js";
+import type { CoverageReport } from "./review-coverage.js";
 
 export const MARKER = "<!-- nemesis-ci-agent:v1 -->";
 
@@ -21,8 +22,7 @@ export function renderInlineComment(f: ReviewFinding): string {
 
 export function renderReviewBody(
   fresh: ReviewFinding[],
-  chunks: number,
-  skippedList: string[],
+  coverage: CoverageReport,
   options: { inline: boolean },
 ): string {
   const findingsLines = fresh.map((f) => {
@@ -31,8 +31,7 @@ export function renderReviewBody(
     return `- **${f.severity}** ${sanitizeMarkdown(`${f.path}:${location}`)} — ${title}${sanitizeMarkdown(f.message)}`;
   });
   const kept = fitLines(findingsLines, FINDINGS_BUDGET);
-  const coverage = renderCoverage(skippedList);
-  const header = `Reviewed ${chunks} diff chunk(s); ${fresh.length} finding(s).`;
+  const header = `${coverageHeadline(coverage)}; ${fresh.length} finding(s).`;
   const inlineNote = options.inline
     ? []
     : ["Inline comments could not be placed on the diff, so the findings are listed here:", ""];
@@ -44,7 +43,7 @@ export function renderReviewBody(
     ...inlineNote,
     ...kept,
     "",
-    coverage,
+    renderCoverageDetail(coverage),
     "",
     "Deterministic checks (typecheck/lint/tests) remain authoritative; this review is advisory only.",
     MARKER,
@@ -53,15 +52,28 @@ export function renderReviewBody(
     .join("\n");
 }
 
-export function withCoverage(summary: string, skippedList: string[]): string {
-  const coverage = renderCoverage(skippedList);
-  return coverage ? `${summary}\n\n${coverage}` : summary;
+export function withCoverage(summary: string, coverage: CoverageReport): string {
+  const detail = renderCoverageDetail(coverage);
+  return [`${summary} ${coverageHeadline(coverage)}.`, detail].filter((s) => s !== "").join("\n\n");
 }
 
-/** "Not reviewed" section so a quiet review never reads as full coverage. */
-function renderCoverage(skippedList: string[]): string {
-  if (skippedList.length === 0) return "";
-  return ["**Not reviewed:**", ...fitLines(skippedList.map((s) => `- ${sanitizeMarkdown(s)}`), SKIPPED_BUDGET)].join("\n");
+/** Status first, so a quiet or partial review never reads as full coverage. */
+export function coverageHeadline(c: CoverageReport): string {
+  const status = c.status === "complete" ? "COMPLETE" : "PARTIAL";
+  return `Coverage ${status}: ${c.covered}/${c.total} chunk(s) reviewed (${c.reviewedThisRun} this run)`;
+}
+
+/** Pending and failed chunks are listed apart from deliberate exclusions. */
+function renderCoverageDetail(c: CoverageReport): string {
+  const sections: string[] = [];
+  const section = (title: string, items: readonly string[]): void => {
+    if (items.length === 0) return;
+    sections.push([`**${title} (${items.length}):**`, ...fitLines(items.map((i) => `- ${sanitizeMarkdown(i)}`), SKIPPED_BUDGET)].join("\n"));
+  };
+  section("Not yet reviewed — resumes on the next run", c.pending);
+  section("Failed — model output rejected, retried on the next run", c.failed);
+  section("Intentionally excluded", c.excluded);
+  return sections.join("\n\n");
 }
 
 /** Keep lines until the budget is exhausted; note how many were omitted. */

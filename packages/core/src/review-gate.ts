@@ -8,6 +8,7 @@
 import type { CheckRunRef, PullRequestRef, RepoHost } from "./types.js";
 import type { ReviewKind } from "./review-request.js";
 import { MARKER } from "./review-body.js";
+import { parseCoverage, serializeCoverage, type CoverageLedger } from "./review-coverage.js";
 
 export type ReviewGateCode =
   | "closed"
@@ -108,6 +109,11 @@ export function parseReviewedHeads(body: string): Array<{ kind: string; sha: str
   return out;
 }
 
+/** Serialize the existing head records unchanged (a partial run records nothing new). */
+export function keepReviewedHeads(existing: ReadonlyArray<{ kind: string; sha: string }>): string {
+  return existing.map((e) => `${e.kind}@${e.sha}`).join(",");
+}
+
 /** Merge a new `(kind, sha)` review record with previous entries, bounded to the latest 10. */
 export function recordReviewedHead(
   existing: ReadonlyArray<{ kind: string; sha: string }>,
@@ -123,11 +129,12 @@ export interface LedgerComment {
   fingerprints: Set<string>;
   lastRunAt: string | null;
   reviewedHeads: Array<{ kind: string; sha: string }>;
+  coverage: CoverageLedger;
 }
 
 export async function loadLedger(host: RepoHost, pr: PullRequestRef): Promise<LedgerComment> {
   const marker = await host.findMarkerComment(pr.number, MARKER);
-  if (!marker) return { body: "", fingerprints: new Set(), lastRunAt: null, reviewedHeads: [] };
+  if (!marker) return { body: "", fingerprints: new Set(), lastRunAt: null, reviewedHeads: [], coverage: new Map() };
   return parseLedger(marker.body);
 }
 
@@ -142,13 +149,13 @@ export function parseLedger(body: string): LedgerComment {
     }
   }
   if (atMatch?.[1]) lastRunAt = atMatch[1];
-  return { body, fingerprints, lastRunAt, reviewedHeads: parseReviewedHeads(body) };
+  return { body, fingerprints, lastRunAt, reviewedHeads: parseReviewedHeads(body), coverage: parseCoverage(body) };
 }
 
 export async function updateLedgerComment(
   host: RepoHost,
   pr: PullRequestRef,
-  update: { lastRunAt: string; fingerprints: string[]; reviewedHeads: string; summary: string },
+  update: { lastRunAt: string; fingerprints: string[]; reviewedHeads: string; coverage: CoverageLedger; summary: string },
 ): Promise<void> {
   const existing = await host.findMarkerComment(pr.number, MARKER);
   // The machine-readable fields stay in the body so the ledger survives, but the
@@ -161,6 +168,7 @@ export async function updateLedgerComment(
     `last-run: ${update.lastRunAt}`,
     `fingerprints: ${update.fingerprints.join(",")}`,
     `reviewed-heads: ${update.reviewedHeads}`,
+    `coverage: ${serializeCoverage(update.coverage)}`,
     "-->",
     MARKER,
   ].join("\n");

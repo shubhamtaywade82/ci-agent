@@ -9,28 +9,38 @@
  *     not in the prompt).
  *   - The review event is always COMMENT — never APPROVE/REQUEST_CHANGES.
  *   - Duplicate findings are deduped against the marker comment ledger.
- *   - Any LLM parse/validation failure aborts (fail-closed) with an audit
- *     record; no partial review is posted.
+ *   - Every reviewable change is partitioned into some chunk; nothing is
+ *     silently truncated or dropped (review-chunks.ts).
+ *   - A chunk whose model output fails or is rejected contributes nothing,
+ *     is audited, and stays uncovered so the next run retries it. If every
+ *     chunk of a run fails, the run aborts (fail-closed) and posts nothing.
+ *   - A head is recorded as reviewed only when every chunk is covered; the
+ *     review states COMPLETE or PARTIAL coverage (review-coverage.ts).
  */
 
 import { Ajv } from "ajv";
 import { REVIEW_RESULT_SCHEMA } from "./schemas.js";
 import { estimateTokens, findingFingerprint, sha256, truncate } from "./fingerprint.js";
-import { parseUnifiedDiff, buildAnchorLines, resolveAnchoredLine, resolveEndLine, type DiffHunk } from "./diff.js";
-import { redactSecrets, patternToRegex } from "./glob.js";
+import { buildAnchorLines, resolveAnchoredLine, resolveEndLine } from "./diff.js";
+import { redactSecrets } from "./glob.js";
 import { MARKER, renderInlineComment, renderReviewBody, withCoverage } from "./review-body.js";
+import { partitionDiff, type ReviewChunk } from "./review-chunks.js";
+import { buildCoverageReport, nextCoverage, planBatch, type CoverageReport } from "./review-coverage.js";
 import {
   evaluateReviewGate,
+  keepReviewedHeads,
   loadLedger,
   parseLedger,
   recordReviewedHead,
   updateLedgerComment,
+  type LedgerComment,
+  type ReviewGateDecision,
   type ReviewGateReason,
 } from "./review-gate.js";
-import { DEFAULT_REVIEW_KIND, focusForReview, type ReviewKind, type ReviewRequest } from "./review-request.js";
-import { rankFiles } from "./review-select.js";
+import { DEFAULT_REVIEW_KIND, focusForReview, type ReviewRequest } from "./review-request.js";
 
 export { parseLedger };
+export { filterReviewableFiles, partitionDiff, type ReviewChunk } from "./review-chunks.js";
 import type { AgentManifest } from "./manifest.js";
 import type {
   AuditStore,
@@ -48,110 +58,6 @@ export const PROMPT_VERSION = "review-3";
 const ajv = new Ajv({ allErrors: true });
 const validateReview = ajv.compile(REVIEW_RESULT_SCHEMA);
 
-/** Paths the agent will not review — lockfiles, binaries, vendored code. */
-const NON_REVIEWABLE = [
-  "**/*.lock",
-  "**/package-lock.json",
-  "**/pnpm-lock.yaml",
-  "**/yarn.lock",
-  "**/bun.lockb",
-  "**/go.sum",
-  "**/Cargo.lock",
-  "**/*.min.js",
-  "**/*.map",
-  "**/dist/**",
-  "**/node_modules/**",
-  "**/vendor/**",
-  "**/*.svg",
-  "**/*.png",
-  "**/*.jpg",
-  "**/*.jpeg",
-  "**/*.gif",
-  "**/*.webp",
-  "**/*.ico",
-  "**/*.woff",
-  "**/*.woff2",
-  "**/*.ttf",
-];
-
-export interface ReviewChunk {
-  path: string;
-  content: string;
-}
-
-export function filterReviewableFiles(paths: string[]): string[] {
-  return paths.filter((p) => !NON_REVIEWABLE.some((pat) => patternToRegex(pat).test(p)));
-}
-
-/**
- * Chunk the diff: one chunk per file, ranked by usefulness for the review kind, each capped by a
- * token budget. Files are ranked (not path-sorted) so the maxChunks cap keeps code over docs.
- */
-export function chunkDiff(
-  diff: string,
-  maxChunks: number,
-  tokensPerChunk = 5_000,
-  kind: ReviewKind = DEFAULT_REVIEW_KIND,
-): { chunks: ReviewChunk[]; skipped: string[] } {
-  const parsed = parseUnifiedDiff(diff);
-  const reviewable = new Set(filterReviewableFiles(parsed.files.map((f) => f.path)));
-  const skipped = parsed.files.map((f) => f.path).filter((p) => !reviewable.has(p));
-
-  const chunks: ReviewChunk[] = [];
-  for (const file of rankFiles(parsed.files.filter((f) => reviewable.has(f.path)), kind)) {
-    const body = renderFileDiff(file);
-    if (body.length === 0) continue;
-    if (chunks.length >= maxChunks) {
-      // Budget exhausted: report the remainder as skipped so coverage is honest.
-      skipped.push(file.path + " (over maxChunks budget)");
-      continue;
-    }
-    chunks.push({ path: file.path, content: fitToBudget(body, tokensPerChunk) });
-  }
-  return { chunks, skipped };
-}
-
-const TRUNCATION_NOTE = "\n[diff truncated: the rest of this file is not shown; anchor findings only to lines above]";
-
-/** Cut at a line boundary so an oversized file is still reviewed, not dropped. */
-function fitToBudget(body: string, tokenBudget: number): string {
-  const maxChars = tokenBudget * 4;
-  if (body.length <= maxChars) return body;
-  const cut = body.lastIndexOf("\n", maxChars);
-  return body.slice(0, cut > 0 ? cut : maxChars) + TRUNCATION_NOTE;
-}
-
-function renderFileDiff(file: ReturnType<typeof parseUnifiedDiff>["files"][number]): string {
-  if (file.isBinary || file.hunks.length === 0) return "";
-  const header = `diff of ${file.path}${file.oldPath ? ` (renamed from ${file.oldPath})` : ""}\n`;
-  return header + file.hunks.map(renderHunk).join("\n");
-}
-
-/**
- * Render one hunk with absolute new-file line numbers in a left margin:
- * `<diff marker> <line number|----> | <content>`. The number is the line in
- * the new file version, so the model never has to count from the hunk header.
- */
-function renderHunk(h: DiffHunk): string {
-  let newLine = h.newStart;
-  const lines = h.lines.map((line) => {
-    const marker = line[0] ?? " ";
-    const content = line.slice(1);
-    if (marker === "+") {
-      const rendered = `+ ${String(newLine).padStart(4, " ")} | ${content}`;
-      newLine++;
-      return rendered;
-    }
-    if (marker === " ") {
-      const rendered = `  ${String(newLine).padStart(4, " ")} | ${content}`;
-      newLine++;
-      return rendered;
-    }
-    return `${marker} ---- | ${content}`;
-  });
-  return `@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@\n${lines.join("\n")}`;
-}
-
 /** Allowed (path, line) positions for inline comments: added lines on the new side. */
 export function buildAnchors(diff: string): Map<string, Set<number>> {
   const anchors = new Map<string, Set<number>>();
@@ -168,164 +74,243 @@ export interface ReviewDeps {
   reviewRequest?: ReviewRequest;
 }
 
-export async function runReview(
-  pr: PullRequestRef,
-  deps: ReviewDeps,
-): Promise<{ posted: boolean; findings: number; skipped: number; skipReasons?: readonly ReviewGateReason[] }> {
-  const { host, llm, audit, manifest } = deps;
-  const reviewReq: ReviewRequest = deps.reviewRequest ?? { kind: DEFAULT_REVIEW_KIND };
-  const repo = `${pr.headRepoFullName}`;
-  const task = `review#${pr.number}`;
-  const mode = "review";
+export interface ReviewOutcome {
+  posted: boolean;
+  findings: number;
+  /** Excluded files plus chunks left pending or failed. */
+  skipped: number;
+  coverage?: CoverageReport;
+  skipReasons?: readonly ReviewGateReason[];
+}
+
+/**
+ * Consecutive provider errors that stop a run early: the provider is likely down, not the chunk.
+ * Schema rejections do not count: they are chunk-specific, and counting them would let two
+ * deterministic bad chunks at the head of the batch block all progress on the PR.
+ */
+const MAX_CONSECUTIVE_TRANSPORT_FAILURES = 2;
+
+interface ChunkFailure {
+  error: string;
+  transport: boolean;
+}
+
+interface RunContext {
+  pr: PullRequestRef;
+  deps: ReviewDeps;
+  request: ReviewRequest;
+  repo: string;
+  task: string;
+}
+
+export async function runReview(pr: PullRequestRef, deps: ReviewDeps): Promise<ReviewOutcome> {
+  const { host, audit, manifest } = deps;
+  const request: ReviewRequest = deps.reviewRequest ?? { kind: DEFAULT_REVIEW_KIND };
+  const ctx: RunContext = { pr, deps, request, repo: `${pr.headRepoFullName}`, task: `review#${pr.number}` };
 
   if (!manifest.modes.review.enabled) {
-    await auditAppend(audit, repo, mode, task, "task-skip", { outcome: "skipped", detail: { reason: "review disabled" } });
+    await auditAppend(audit, ctx.repo, "review", ctx.task, "task-skip", { outcome: "skipped", detail: { reason: "review disabled" } });
     return { posted: false, findings: 0, skipped: 0 };
   }
 
   const ledger = await loadLedger(host, pr);
-  const labels = host.getLabels ? await host.getLabels(pr.number) : [];
-  const checks = manifest.modes.review.requireGreenChecks && host.getCheckRunsForRef
-    ? await host.getCheckRunsForRef(pr.headSha)
-    : [];
-  const gate = evaluateReviewGate({
-    kind: reviewReq.kind,
-    repo,
-    pr,
-    labels,
-    skipLabel: manifest.modes.review.skipLabel,
-    checks,
-    selfChecks: manifest.modes.review.selfChecks,
-    requireGreenChecks: manifest.modes.review.requireGreenChecks && Boolean(host.getCheckRunsForRef),
-    reviewedHeads: ledger.reviewedHeads,
-  });
+  const gate = await evaluateGate(ctx, ledger);
   if (!gate.run) {
-    await auditAppend(audit, repo, mode, task, "task-skip", {
+    await auditAppend(audit, ctx.repo, "review", ctx.task, "task-skip", {
       outcome: "skipped",
-      detail: { kind: reviewReq.kind, reasons: gate.reasons },
+      detail: { kind: request.kind, reasons: gate.reasons },
     });
     return { posted: false, findings: 0, skipped: 0, skipReasons: gate.reasons };
   }
 
   const diff = await host.getDiff(pr.number);
-  const { chunks, skipped } = chunkDiff(diff, manifest.modes.review.maxChunks, undefined, reviewReq.kind);
-  if (chunks.length === 0) {
-    await auditAppend(audit, repo, mode, task, "task-skip", {
-      outcome: "skipped",
-      detail: { reason: "no reviewable chunks" },
-    });
-    await updateLedgerComment(host, pr, {
-      lastRunAt: new Date().toISOString(),
-      fingerprints: [...ledger.fingerprints],
-      reviewedHeads: recordReviewedHead(ledger.reviewedHeads, reviewReq.kind, pr.headSha),
-      summary: withCoverage("nemesis ci-agent: no reviewable files in this diff.", skipped),
-    });
-    return { posted: false, findings: 0, skipped: skipped.length };
-  }
+  const { chunks, excluded } = partitionDiff(diff, undefined, request.kind);
+  const currentIds = new Set(chunks.map((c) => c.id));
+  const priorCovered = new Set([...(ledger.coverage.get(request.kind) ?? [])].filter((id) => currentIds.has(id)));
+  const { batch, pending } = planBatch(chunks, priorCovered, manifest.modes.review.maxChunks);
+  const result = await reviewBatch(ctx, batch, buildAnchorLines(diff));
 
-  // Anchors: allowed (path, line) positions and their added-line content.
-  const anchorLines = buildAnchorLines(diff);
+  const reviewedIds = result.reviewed.map((c) => c.id);
+  const coverage = buildCoverageReport({
+    chunks,
+    covered: new Set([...priorCovered, ...reviewedIds]),
+    reviewedThisRun: reviewedIds.length,
+    pending: [...result.unattempted, ...pending],
+    failed: result.failed,
+    excluded,
+  });
+  const ledgerState = {
+    coverage: nextCoverage(ledger.coverage, request.kind, reviewedIds, currentIds),
+    reviewedHeads: coverage.status === "complete"
+      ? recordReviewedHead(ledger.reviewedHeads, request.kind, pr.headSha)
+      : keepReviewedHeads(ledger.reviewedHeads),
+  };
+  return publish(ctx, ledger, ledgerState, result.findings, coverage);
+}
 
-  const findings: ReviewFinding[] = [];
-  const system = buildSystemPrompt(reviewReq);
+async function evaluateGate(ctx: RunContext, ledger: LedgerComment): Promise<ReviewGateDecision> {
+  const { host, manifest } = ctx.deps;
+  const cfg = manifest.modes.review;
+  const labels = host.getLabels ? await host.getLabels(ctx.pr.number) : [];
+  const checks = cfg.requireGreenChecks && host.getCheckRunsForRef ? await host.getCheckRunsForRef(ctx.pr.headSha) : [];
+  return evaluateReviewGate({
+    kind: ctx.request.kind,
+    repo: ctx.repo,
+    pr: ctx.pr,
+    labels,
+    skipLabel: cfg.skipLabel,
+    checks,
+    selfChecks: cfg.selfChecks,
+    requireGreenChecks: cfg.requireGreenChecks && Boolean(host.getCheckRunsForRef),
+    reviewedHeads: ledger.reviewedHeads,
+  });
+}
 
-  for (const chunk of chunks) {
-    const user = buildUserPrompt(pr, chunk, chunks.indexOf(chunk) + 1, chunks.length);
-    const inputHash = sha256(user);
-    await auditAppend(audit, repo, mode, task, "llm-request", {
-      promptVersion: PROMPT_VERSION,
-      inputHash,
-      detail: { chunk: chunk.path, tokens: estimateTokens(user) },
-    });
+interface BatchResult {
+  findings: ReviewFinding[];
+  reviewed: ReviewChunk[];
+  failed: ReviewChunk[];
+  /** Chunks of this batch not attempted because the run stopped early. */
+  unattempted: ReviewChunk[];
+}
 
-    let raw: unknown;
-    try {
-      raw = await llm.structured({
-        schema: REVIEW_RESULT_SCHEMA,
-        system,
-        user: redactSecrets(user),
-        maxInputTokens: manifest.modes.review.maxInputTokens,
-      });
-    } catch (err) {
-      // Fail-closed: abort the whole review, audit the failure.
-      await auditAppend(audit, repo, mode, task, "llm-reject", {
-        outcome: "failed",
-        detail: { chunk: chunk.path, error: String(err) },
-      });
-      throw new Error(`fail-closed: chunk ${chunk.path}: ${String(err)}`);
+/**
+ * Review each chunk independently. A failed chunk is audited and left uncovered; the run stops
+ * early after repeated failures. If nothing in a non-empty batch succeeds, fail closed.
+ */
+async function reviewBatch(ctx: RunContext, batch: ReviewChunk[], anchors: AnchorLines): Promise<BatchResult> {
+  const out: BatchResult = { findings: [], reviewed: [], failed: [], unattempted: [] };
+  const errors: string[] = [];
+  let consecutive = 0;
+  for (const [i, chunk] of batch.entries()) {
+    if (consecutive >= MAX_CONSECUTIVE_TRANSPORT_FAILURES) {
+      out.unattempted = batch.slice(i);
+      break;
     }
-
-    if (!validateReview(raw)) {
-      // The validator's messages name the schema path only (never the model's text), so the job log can say why.
-      const errors = ajv.errorsText(validateReview.errors);
-      await auditAppend(audit, repo, mode, task, "llm-reject", {
-        outcome: "failed",
-        detail: { chunk: chunk.path, errors },
-      });
-      throw new Error(`fail-closed: chunk ${chunk.path} failed schema validation: ${errors}`);
+    const r = await reviewChunk(ctx, chunk);
+    if ("error" in r) {
+      errors.push(r.error);
+      out.failed.push(chunk);
+      consecutive = r.transport ? consecutive + 1 : 0;
+      continue;
     }
-    const result = raw as ReviewResult;
-    await auditAppend(audit, repo, mode, task, "llm-response", {
-      promptVersion: PROMPT_VERSION,
-      inputHash,
-      outputHash: sha256(JSON.stringify(result)),
-      usage: extractUsage(raw),
-      detail: { chunk: chunk.path, findings: result.findings.length },
-    });
-
-    // Anchor each finding to an added line. A usable quote is authoritative:
-    // a unique match moves the finding, and no unique match drops it. Without
-    // a quote, fall back to the line filter. Ranges still require every line
-    // to be an added line.
-    for (const f of result.findings) {
-      const fileLines = anchorLines.get(f.path);
-      if (!fileLines) continue;
-      const line = resolveAnchoredLine(f, fileLines);
-      if (line === undefined) continue;
-      const endLine = line === f.line ? resolveEndLine(fileLines, line, f.endLine) : undefined;
-      findings.push({
-        path: f.path,
-        line,
-        ...(endLine !== undefined ? { endLine } : {}),
-        severity: f.severity,
-        message: f.message,
-        ...(f.title !== undefined ? { title: f.title } : {}),
-        ...(f.suggestion !== undefined ? { suggestion: f.suggestion } : {}),
-      });
-    }
+    consecutive = 0;
+    out.reviewed.push(chunk);
+    out.findings.push(...anchorFindings(r, anchors));
   }
+  if (batch.length > 0 && out.reviewed.length === 0) throw new Error(errors[0] ?? "fail-closed: no chunk reviewed");
+  return out;
+}
 
-  if (findings.length === 0) {
-    await auditAppend(audit, repo, mode, task, "task-done", {
-      outcome: "success",
-      detail: { findings: 0, chunks: chunks.length, kind: reviewReq.kind },
+/** One model call. Returns the validated result, or the audited failure. */
+async function reviewChunk(ctx: RunContext, chunk: ReviewChunk): Promise<ReviewResult | ChunkFailure> {
+  const { llm, audit, manifest } = ctx.deps;
+  const user = buildUserPrompt(ctx.pr, chunk);
+  const inputHash = sha256(user);
+  const log = (event: AgentAuditEvent["event"], extra: Partial<AgentAuditEvent>) =>
+    auditAppend(audit, ctx.repo, "review", ctx.task, event, extra);
+  await log("llm-request", { promptVersion: PROMPT_VERSION, inputHash, detail: { chunk: chunk.label, id: chunk.id, tokens: estimateTokens(user) } });
+
+  let raw: unknown;
+  try {
+    raw = await llm.structured({
+      schema: REVIEW_RESULT_SCHEMA,
+      system: buildSystemPrompt(ctx.request),
+      user: redactSecrets(user),
+      maxInputTokens: manifest.modes.review.maxInputTokens,
     });
-    await updateLedgerComment(host, pr, {
-      lastRunAt: new Date().toISOString(),
-      fingerprints: [...ledger.fingerprints],
-      reviewedHeads: recordReviewedHead(ledger.reviewedHeads, reviewReq.kind, pr.headSha),
-      summary: withCoverage(`nemesis ci-agent: 0 actionable findings (${chunks.length} chunk(s) reviewed, kind=${reviewReq.kind}).`, skipped),
-    });
-    return { posted: false, findings: 0, skipped: skipped.length };
+  } catch (err) {
+    await log("llm-reject", { outcome: "failed", detail: { chunk: chunk.label, id: chunk.id, error: String(err) } });
+    return { error: `fail-closed: chunk ${chunk.label}: ${String(err)}`, transport: true };
   }
+  if (!validateReview(raw)) {
+    // The validator's messages name the schema path only (never the model's text), so the job log can say why.
+    const errors = ajv.errorsText(validateReview.errors);
+    await log("llm-reject", { outcome: "failed", detail: { chunk: chunk.label, id: chunk.id, errors } });
+    return { error: `fail-closed: chunk ${chunk.label} failed schema validation: ${errors}`, transport: false };
+  }
+  const result = raw as ReviewResult;
+  await log("llm-response", {
+    promptVersion: PROMPT_VERSION,
+    inputHash,
+    outputHash: sha256(JSON.stringify(result)),
+    usage: extractUsage(raw),
+    detail: { chunk: chunk.label, id: chunk.id, findings: result.findings.length },
+  });
+  return result;
+}
 
-  // Dedupe against prior marker ledger.
-  const fresh = findings.filter((f) => !ledger.fingerprints.has(findingFingerprint({ source: "llm-review", severity: f.severity, path: f.path, message: f.message })));
+type AnchorLines = ReturnType<typeof buildAnchorLines>;
+
+/**
+ * Anchor each finding to an added line. A usable quote is authoritative: a unique match moves the
+ * finding, and no unique match drops it. Without a quote, fall back to the line filter. Ranges
+ * still require every line to be an added line.
+ */
+function anchorFindings(result: ReviewResult, anchors: AnchorLines): ReviewFinding[] {
+  const out: ReviewFinding[] = [];
+  for (const f of result.findings) {
+    const fileLines = anchors.get(f.path);
+    if (!fileLines) continue;
+    const line = resolveAnchoredLine(f, fileLines);
+    if (line === undefined) continue;
+    const endLine = line === f.line ? resolveEndLine(fileLines, line, f.endLine) : undefined;
+    out.push({
+      path: f.path,
+      line,
+      ...(endLine !== undefined ? { endLine } : {}),
+      severity: f.severity,
+      message: f.message,
+      ...(f.title !== undefined ? { title: f.title } : {}),
+      ...(f.suggestion !== undefined ? { suggestion: f.suggestion } : {}),
+    });
+  }
+  return out;
+}
+
+const fingerprintOf = (f: ReviewFinding): string =>
+  findingFingerprint({ source: "llm-review", severity: f.severity, path: f.path, message: f.message });
+
+/** Post fresh findings (if any) and always rewrite the ledger with the new coverage state. */
+async function publish(
+  ctx: RunContext,
+  ledger: LedgerComment,
+  state: { coverage: ReturnType<typeof nextCoverage>; reviewedHeads: string },
+  findings: ReviewFinding[],
+  coverage: CoverageReport,
+): Promise<ReviewOutcome> {
+  const { host, audit } = ctx.deps;
+  const kind = ctx.request.kind;
+  const skipped = coverage.excluded.length + coverage.pending.length + coverage.failed.length;
+  const fresh = findings.filter((f) => !ledger.fingerprints.has(fingerprintOf(f)));
+  const writeLedger = (summary: string, fingerprints: string[]) =>
+    updateLedgerComment(host, ctx.pr, { lastRunAt: new Date().toISOString(), fingerprints, ...state, summary: withCoverage(summary, coverage) });
+  const detail = { chunks: coverage.reviewedThisRun, coverage: coverage.status, covered: coverage.covered, total: coverage.total, kind };
+
   if (fresh.length === 0) {
-    await auditAppend(audit, repo, mode, task, "task-done", {
-      outcome: "success",
-      detail: { findings: 0, chunks: chunks.length, deduped: findings.length, kind: reviewReq.kind },
-    });
-    await updateLedgerComment(host, pr, {
-      lastRunAt: new Date().toISOString(),
-      fingerprints: [...ledger.fingerprints],
-      reviewedHeads: recordReviewedHead(ledger.reviewedHeads, reviewReq.kind, pr.headSha),
-      summary: withCoverage(`nemesis ci-agent: ${findings.length} finding(s) already reported (deduped); ${chunks.length} chunk(s) reviewed.`, skipped),
-    });
-    return { posted: false, findings: 0, skipped: skipped.length };
+    await auditAppend(audit, ctx.repo, "review", ctx.task, "task-done", { outcome: "success", detail: { findings: 0, deduped: findings.length, ...detail } });
+    const summary = coverage.total === 0
+      ? "nemesis ci-agent: no reviewable files in this diff."
+      : findings.length > 0
+        ? `nemesis ci-agent: ${findings.length} finding(s) already reported (deduped; kind=${kind}).`
+        : `nemesis ci-agent: 0 actionable findings (kind=${kind}).`;
+    await writeLedger(summary, [...ledger.fingerprints]);
+    return { posted: false, findings: 0, skipped, coverage };
   }
 
-  const reviewBody = renderReviewBody(fresh, chunks.length, skipped, { inline: true });
+  const degradedReason = await postFindings(ctx, fresh, coverage);
+  await auditAppend(audit, ctx.repo, "review", ctx.task, "action-applied", {
+    // The audit outcome stays "success". A body-only fallback is recorded in detail.inline.
+    outcome: "success",
+    detail: { review: "posted", inline: degradedReason === undefined, findings: fresh.length, ...detail, ...(degradedReason !== undefined ? { reason: degradedReason } : {}) },
+  });
+  await writeLedger(`nemesis ci-agent: ${fresh.length} finding(s) posted (kind=${kind}).`, [...ledger.fingerprints, ...fresh.map(fingerprintOf)]);
+  return { posted: true, findings: fresh.length, skipped, coverage };
+}
+
+/** Post one COMMENT review. Returns the reason when inline placement failed and the body-only fallback was used. */
+async function postFindings(ctx: RunContext, fresh: ReviewFinding[], coverage: CoverageReport): Promise<string | undefined> {
+  const { host } = ctx.deps;
   const comments = fresh.map((f) => ({
     path: f.path,
     line: f.line,
@@ -333,51 +318,15 @@ export async function runReview(
     side: "RIGHT" as const,
     body: renderInlineComment(f),
   }));
-
-  let degradedReason: string | undefined;
   try {
-    await host.postReview(pr.number, {
-      event: "COMMENT",
-      body: reviewBody,
-      comments,
-      headSha: pr.headSha,
-    });
+    await host.postReview(ctx.pr.number, { event: "COMMENT", body: renderReviewBody(fresh, coverage, { inline: true }), comments, headSha: ctx.pr.headSha });
+    return undefined;
   } catch (err) {
-    // The host rejected the inline comments. GitHub returns 422 when any one comment
-    // cannot be placed on the diff. Re-post the same findings as a body-only review, so
-    // they are not lost. If this retry also fails, the error propagates (fail-closed).
-    degradedReason = truncate(String(err), 200);
-    await host.postReview(pr.number, {
-      event: "COMMENT",
-      body: renderReviewBody(fresh, chunks.length, skipped, { inline: false }),
-      comments: [],
-      headSha: pr.headSha,
-    });
+    // GitHub returns 422 when any one comment cannot be placed on the diff. Re-post the same
+    // findings as a body-only review so they are not lost; a second failure propagates (fail-closed).
+    await host.postReview(ctx.pr.number, { event: "COMMENT", body: renderReviewBody(fresh, coverage, { inline: false }), comments: [], headSha: ctx.pr.headSha });
+    return truncate(String(err), 200);
   }
-
-  await auditAppend(audit, repo, mode, task, "action-applied", {
-    // The audit outcome stays "success". A body-only fallback is recorded in detail.inline.
-    outcome: "success",
-    detail: {
-      review: "posted",
-      inline: degradedReason === undefined,
-      findings: fresh.length,
-      chunks: chunks.length,
-      ...(degradedReason !== undefined ? { reason: degradedReason } : {}),
-    },
-  });
-
-  await updateLedgerComment(host, pr, {
-    lastRunAt: new Date().toISOString(),
-    fingerprints: [
-      ...ledger.fingerprints,
-      ...fresh.map((f) => findingFingerprint({ source: "llm-review", severity: f.severity, path: f.path, message: f.message })),
-    ],
-    reviewedHeads: recordReviewedHead(ledger.reviewedHeads, reviewReq.kind, pr.headSha),
-    summary: `nemesis ci-agent: ${fresh.length} finding(s) posted (${chunks.length} chunk(s) reviewed, kind=${reviewReq.kind}).`,
-  });
-
-  return { posted: true, findings: fresh.length, skipped: skipped.length };
 }
 
 function extractUsage(raw: unknown): AgentAuditEvent["usage"] {
@@ -416,11 +365,11 @@ function buildSystemPrompt(reviewRequest: ReviewRequest): string {
   ].join(" ");
 }
 
-function buildUserPrompt(pr: PullRequestRef, chunk: ReviewChunk, index: number, total: number): string {
+function buildUserPrompt(pr: PullRequestRef, chunk: ReviewChunk): string {
   return [
     `PR #${pr.number}: ${pr.title}`,
     pr.body ? `Description:\n${truncate(pr.body, 2000)}` : "",
-    `Diff chunk ${index}/${total} — ${chunk.path} (each line starts with its diff marker and absolute new-file line number)`,
+    `Diff chunk — ${chunk.label} (each line starts with its diff marker and absolute new-file line number)`,
     "```diff",
     chunk.content,
     "```",

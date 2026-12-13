@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { renderInlineComment, renderReviewBody } from "../src/review-body.js";
-import { runReview, MARKER, parseLedger, chunkDiff, buildAnchors, filterReviewableFiles } from "../src/review.js";
+import { runReview, MARKER, parseLedger, partitionDiff, buildAnchors, filterReviewableFiles } from "../src/review.js";
+import type { CoverageReport } from "../src/review-coverage.js";
 import { buildAnchorLines } from "../src/diff.js";
 import { FakeLlm, FakeRepoHost, InMemoryAudit, PR, SAMPLE_DIFF, testManifest } from "./fakes.js";
 
@@ -239,6 +240,8 @@ describe("runReview", () => {
   });
 });
 
+const FULL: CoverageReport = { status: "complete", total: 4, covered: 4, reviewedThisRun: 4, pending: [], failed: [], excluded: [] };
+
 describe("renderReviewBody", () => {
   const finding = {
     path: "src/math.ts",
@@ -248,36 +251,41 @@ describe("renderReviewBody", () => {
   };
 
   it("states the finding count once and lists the finding", () => {
-    const body = renderReviewBody([finding], 4, [], { inline: true });
+    const body = renderReviewBody([finding], FULL, { inline: true });
     expect(body.match(/1 finding\(s\)/g)).toHaveLength(1);
     expect(body).toContain("src/math.ts:2");
     expect(body).toContain("return value changed silently");
+    expect(body).toContain("Coverage COMPLETE: 4/4 chunk(s) reviewed");
   });
 
   it("explains the body-only fallback when inline comments cannot be placed", () => {
-    const body = renderReviewBody([finding], 4, [], { inline: false });
+    const body = renderReviewBody([finding], FULL, { inline: false });
     expect(body.match(/1 finding\(s\)/g)).toHaveLength(1);
     expect(body).toContain("could not be placed");
     expect(body).toContain("return value changed silently");
   });
 });
 
-describe("chunkDiff", () => {
-  it("chunks one file per diff, skipping non-reviewable paths", () => {
-    const { chunks, skipped } = chunkDiff(SAMPLE_DIFF, 6);
+describe("partitionDiff", () => {
+  it("chunks each reviewable file, excluding non-reviewable paths", () => {
+    const { chunks, excluded } = partitionDiff(SAMPLE_DIFF);
     expect(chunks.map((c) => c.path)).toEqual(["src/math.ts", "README.md"]);
-    expect(skipped).toHaveLength(0);
+    expect(excluded).toHaveLength(0);
   });
 
-  it("skips lockfiles and generated files", () => {
+  it("reports lockfiles as intentionally excluded, with a reason", () => {
     const diff = SAMPLE_DIFF.replaceAll("src/math.ts", "package-lock.json");
-    const { chunks } = chunkDiff(diff, 6);
+    const { chunks, excluded } = partitionDiff(diff);
     expect(chunks.map((c) => c.path)).toEqual(["README.md"]);
+    expect(excluded).toEqual(["package-lock.json (excluded by path rule)"]);
   });
 
-  it("honors the maxChunks cap", () => {
-    const { chunks } = chunkDiff(SAMPLE_DIFF, 1);
-    expect(chunks).toHaveLength(1);
+  it("gives every chunk a stable 12-hex content id", () => {
+    const a = partitionDiff(SAMPLE_DIFF).chunks;
+    const b = partitionDiff(SAMPLE_DIFF).chunks;
+    expect(a.map((c) => c.id)).toEqual(b.map((c) => c.id));
+    for (const c of a) expect(c.id).toMatch(/^[0-9a-f]{12}$/);
+    expect(new Set(a.map((c) => c.id)).size).toBe(a.length);
   });
 
   it("numbers every diff line with its absolute new-file line", () => {
@@ -294,7 +302,8 @@ describe("chunkDiff", () => {
       "+added2",
       " context4",
     ].join("\n");
-    const { chunks } = chunkDiff(diff, 1);
+    const { chunks } = partitionDiff(diff);
+    expect(chunks).toHaveLength(1);
     const content = chunks[0]!.content;
     expect(content).toContain("@@ -10,2 +10,3 @@");
     expect(content).toMatch(/^\s+10 \| context$/m);
@@ -315,7 +324,7 @@ describe("chunkDiff", () => {
       "-removed",
       " context",
     ].join("\n");
-    const { chunks } = chunkDiff(diff, 1);
+    const { chunks } = partitionDiff(diff);
     expect(chunks[0]!.content).toContain("- ---- | removed");
     expect(chunks[0]!.content).toMatch(/^\s+20 \| context$/m);
   });
@@ -410,8 +419,9 @@ describe("coverage reporting on quiet reviews", () => {
     await runReview(PR, { host, llm, audit: new InMemoryAudit(), manifest: testManifest() });
     const body = host.markerComments.get(PR.number)!.body;
     expect(body).toContain("0 actionable findings");
-    expect(body).toContain("Not reviewed");
-    expect(body).toContain("package-lock.json");
+    expect(body).toContain("Coverage COMPLETE: 1/1");
+    expect(body).toContain("Intentionally excluded (1)");
+    expect(body).toContain("package-lock.json (excluded by path rule)");
   });
 
   it("tells the PR nothing was reviewable instead of staying silent, and keeps the ledger", async () => {
@@ -423,36 +433,64 @@ describe("coverage reporting on quiet reviews", () => {
     expect(out.posted).toBe(false);
     const body = host.markerComments.get(PR.number)!.body;
     expect(body).toContain("no reviewable files");
-    expect(body).toContain("Not reviewed");
+    expect(body).toContain("Intentionally excluded");
     expect(body).toContain("fingerprints: aaa,bbb");
   });
 });
 
-describe("chunkDiff ranking and truncation", () => {
+describe("partitionDiff ranking and splitting", () => {
   const fileDiff = (path: string, lines: number) =>
     `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1,${lines} @@\n` +
     Array.from({ length: lines }, (_, i) => `+line ${i}`).join("\n") +
     "\n";
 
-  it("keeps source files ahead of docs when the cap drops files", () => {
-    const diff = fileDiff("docs/a.md", 3) + fileDiff("src/z.ts", 3);
-    const { chunks, skipped } = chunkDiff(diff, 1);
-    expect(chunks.map((c) => c.path)).toEqual(["src/z.ts"]);
-    expect(skipped).toEqual(["docs/a.md (over maxChunks budget)"]);
+  it("orders source files ahead of docs", () => {
+    const { chunks } = partitionDiff(fileDiff("docs/a.md", 3) + fileDiff("src/z.ts", 3));
+    expect(chunks.map((c) => c.path)).toEqual(["src/z.ts", "docs/a.md"]);
   });
 
   it("puts docs first for a documentation review", () => {
-    const diff = fileDiff("docs/a.md", 3) + fileDiff("src/z.ts", 3);
-    const { chunks } = chunkDiff(diff, 1, 5_000, "documentation");
-    expect(chunks.map((c) => c.path)).toEqual(["docs/a.md"]);
+    const { chunks } = partitionDiff(fileDiff("docs/a.md", 3) + fileDiff("src/z.ts", 3), 5_000, "documentation");
+    expect(chunks.map((c) => c.path)).toEqual(["docs/a.md", "src/z.ts"]);
   });
 
-  it("truncates an oversized file instead of skipping it", () => {
-    const { chunks, skipped } = chunkDiff(fileDiff("src/big.ts", 5_000), 6, 500);
-    expect(skipped).toEqual([]);
-    expect(chunks).toHaveLength(1);
-    expect(chunks[0]!.content).toContain("[diff truncated");
-    expect(chunks[0]!.content.length).toBeLessThan(2_300);
+  it("splits an oversized hunk by line range instead of truncating it", () => {
+    const { chunks, excluded } = partitionDiff(fileDiff("src/big.ts", 5_000), 500);
+    expect(excluded).toEqual([]);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) {
+      expect(c.content.length).toBeLessThanOrEqual(2_000);
+      expect(c.content).not.toContain("[diff truncated");
+      expect(c.content.startsWith("diff of src/big.ts\n")).toBe(true);
+    }
+    // Every added line appears exactly once, with its absolute new-file number.
+    const numbered = chunks.flatMap((c) => [...c.content.matchAll(/^\+ +(\d+) \| line /gm)].map((m) => Number(m[1])));
+    expect(numbered).toEqual(Array.from({ length: 5_000 }, (_, i) => i + 1));
+    expect(chunks[0]!.label).toMatch(/^src\/big\.ts \(part 1\/\d+, new lines 1-\d+\)$/);
+    expect(chunks[1]!.content).toContain("(hunk part 2/");
+  });
+
+  it("clips only a single line longer than the whole budget", () => {
+    const diff = "diff --git a/src/m.js b/src/m.js\n--- a/src/m.js\n+++ b/src/m.js\n@@ -0,0 +1,2 @@\n+" + "x".repeat(10_000) + "\n+tail\n";
+    const { chunks } = partitionDiff(diff, 500);
+    const all = chunks.map((c) => c.content).join("\n");
+    expect(all).toContain("[line truncated");
+    expect(all).toMatch(/^\+ +2 \| tail$/m);
+  });
+
+  it("reports binary and rename-only files as excluded", () => {
+    const diff = [
+      "diff --git a/img.bin b/img.bin",
+      "Binary files a/img.bin and b/img.bin differ",
+      "diff --git a/src/old.ts b/src/new.ts",
+      "similarity index 100%",
+      "rename from src/old.ts",
+      "rename to src/new.ts",
+    ].join("\n");
+    const { chunks, excluded } = partitionDiff(diff);
+    expect(chunks).toEqual([]);
+    expect(excluded).toContain("src/new.ts (no textual changes)");
+    expect(excluded.some((e) => e.endsWith("(binary)"))).toBe(true);
   });
 });
 

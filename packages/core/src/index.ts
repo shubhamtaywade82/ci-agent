@@ -12,6 +12,7 @@ export * from "./audit.js";
 export * from "./review-request.js";
 export * from "./review-gate.js";
 export * from "./review.js";
+export * from "./review-coverage.js";
 export * from "./fix.js";
 export * from "./issue-fix.js";
 export * from "./scan.js";
