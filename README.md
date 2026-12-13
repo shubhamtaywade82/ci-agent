@@ -102,7 +102,7 @@ modes:
   review:
     enabled: true
     autonomy: comment
-    maxChunks: 6
+    maxChunks: 6        # chunks per run; uncovered chunks resume on the next run
     maxInputTokens: 30000
   fix:
     enabled: true

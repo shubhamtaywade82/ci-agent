@@ -14,6 +14,8 @@ behavior. Validation rejects: `autoMerge: true`, `proprietary` +
 | toolchain.commandTimeoutMs | 120000 | per-command timeout for scan evidence collection |
 | toolchain.passEnv | [] | env variables scan commands may read beyond PATH/HOME/TMPDIR (secrets are never inherited implicitly) |
 | modes.review.autonomy | comment | `comment` \| `issue` \| `draft-pr` ceiling |
+| modes.review.maxChunks | 6 | chunks reviewed per run, not per PR: the diff is split by hunk and line range so every change is in some chunk; uncovered chunks resume on the next run, and the head is recorded as reviewed only when coverage is COMPLETE |
+| modes.review.maxInputTokens | 30000 | per-request input ceiling for one chunk's model call |
 | modes.fix.optInLabel | nemesis:autofix | label gate before any patch |
 | modes.fix.maxAttempts | 2 | recursion guard for fix branches |
 | modes.fix.maxFiles / maxFileBytes | 5 / 60000 | proposal budgets |
