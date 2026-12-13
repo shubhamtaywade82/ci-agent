@@ -60,11 +60,16 @@ describe("parity row 4 — focused review kinds", () => {
     llm.queue.push({ findings: [], summary: "ok" });
     const audit = new InMemoryAudit();
 
+    // Review sends diff chunks to the cloud LLM, so the repository owner's opt-in must be explicit.
+    const manifest: AgentManifest = {
+      ...DEFAULT_MANIFEST,
+      dataPolicy: { ...DEFAULT_MANIFEST.dataPolicy, sendSourceToCloud: true },
+    };
     await runReview(PR, {
       host,
       llm,
       audit,
-      manifest: DEFAULT_MANIFEST,
+      manifest,
       reviewRequest: { kind: "security" },
     });
     expect(llm.calls[0]?.system).toContain("Security: injection, authn and authz");
@@ -86,6 +91,7 @@ describe("parity row 1 — review gate + per-kind head tracking", () => {
       selfChecks: ["nemesis ci-agent"],
       requireGreenChecks: true,
       reviewedHeads: [{ kind: "correctness", sha: PR.headSha }],
+      sendSourceToCloud: true,
     });
 
     expect(gated.run).toBe(false);
@@ -101,6 +107,7 @@ describe("parity row 1 — review gate + per-kind head tracking", () => {
 
     const manifest: AgentManifest = {
       ...DEFAULT_MANIFEST,
+      dataPolicy: { ...DEFAULT_MANIFEST.dataPolicy, sendSourceToCloud: true },
       modes: { ...DEFAULT_MANIFEST.modes, review: { ...DEFAULT_MANIFEST.modes.review, requireGreenChecks: true } },
     };
     const llm = new FakeLlm();

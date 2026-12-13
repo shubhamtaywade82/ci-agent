@@ -11,6 +11,7 @@ import { MARKER } from "./review-body.js";
 import { parseCoverage, serializeCoverage, type CoverageLedger } from "./review-coverage.js";
 
 export type ReviewGateCode =
+  | "source-not-permitted"
   | "closed"
   | "draft"
   | "fork"
@@ -35,6 +36,8 @@ export interface ReviewGateInput {
   readonly selfChecks: readonly string[];
   readonly requireGreenChecks: boolean;
   readonly reviewedHeads: ReadonlyArray<{ readonly kind: string; readonly sha: string }>;
+  /** dataPolicy.sendSourceToCloud. Review transmits the diff to the model, so it is a gate, not a default. */
+  readonly sendSourceToCloud: boolean;
 }
 
 export interface ReviewGateDecision {
@@ -60,6 +63,9 @@ export function evaluateReviewGate(input: ReviewGateInput): ReviewGateDecision {
   const reasons: ReviewGateReason[] = [];
   const { pr } = input;
 
+  if (!input.sendSourceToCloud) {
+    reasons.push({ code: "source-not-permitted", detail: "dataPolicy.sendSourceToCloud is false; repository-owner approval is required" });
+  }
   if (pr.state !== "open") reasons.push({ code: "closed", detail: `PR #${pr.number} is ${pr.state}` });
   if (pr.draft) reasons.push({ code: "draft", detail: `PR #${pr.number} is a draft` });
   if (pr.headRepoFullName !== input.repo) {

@@ -231,6 +231,21 @@ describe("verification", () => {
   });
 });
 
+describe("dataPolicy.sendSourceToCloud gate", () => {
+  it("sends nothing to the model when source sharing is not permitted, and records why", async () => {
+    const { host, audit } = setup(addFile("src/a.ts", ["export const a = 1;"]));
+    const manifest = testManifest({ dataPolicy: { sendSourceToCloud: false } });
+    const llm = new FakeLlm();
+    llm.queue.push(CLEAN);
+    const r = await runReview(PR, { host, llm, audit, manifest });
+    expect(llm.calls).toHaveLength(0);
+    expect(llm.verifyCalls).toHaveLength(0);
+    expect(host.reviews).toHaveLength(0);
+    expect(r.skipReasons?.map((x) => x.code)).toEqual(["source-not-permitted"]);
+    expect(audit.eventsOf("task-skip")[0]?.detail).toMatchObject({ kind: "correctness" });
+  });
+});
+
 describe("data policy in the diff", () => {
   it("excludes files matching dataPolicy.redactPaths from review, names them, and never sends their lines", async () => {
     const diff = addFile("config/.env.local", ["API_KEY=do-not-send-123"]) + addFile("src/a.ts", ["export const a = 1;"]);

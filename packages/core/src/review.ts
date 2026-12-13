@@ -133,6 +133,7 @@ async function evaluateGate(ctx: RunContext, ledger: LedgerComment): Promise<Rev
     selfChecks: cfg.selfChecks,
     requireGreenChecks: cfg.requireGreenChecks && Boolean(host.getCheckRunsForRef),
     reviewedHeads: ledger.reviewedHeads,
+    sendSourceToCloud: manifest.dataPolicy.sendSourceToCloud,
   });
 }
 
