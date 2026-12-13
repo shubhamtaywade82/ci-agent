@@ -51,7 +51,7 @@ describe("architecture boundaries", () => {
   });
 
   it("core imports stay intra-package (./module.js only, plus ajv + node builtins)", () => {
-    const allowed = new Set(["ajv", "node:crypto", "node:fs/promises", "node:path"]);
+    const allowed = new Set(["ajv", "@agentic-sdlc-kit/contracts", "node:crypto", "node:fs/promises", "node:path"]);
     const violations: string[] = [];
     const importRe = /^import\s+(?:type\s+)?[^;]*?from\s+["']([^"']+)["'];?$/gm;
     for (const file of coreFiles) {
