@@ -75,6 +75,44 @@ describe("GitHubRepoHost", () => {
     expect(diff).toContain("diff --git");
   });
 
+  it("getDiff rebuilds the diff from file patches when GitHub refuses it as too large", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const octokit = fakeOctokit((route, params = {}) => {
+      if (route === "pulls.get") {
+        throw Object.assign(
+          new Error('Sorry, the diff exceeded the maximum number of lines (20000): {"code":"too_large"}'),
+          { status: 406 },
+        );
+      }
+      expect(route).toBe("pulls.listFiles");
+      calls.push(params);
+      if (params["page"] === 1) {
+        return [
+          ...Array.from({ length: 98 }, (_, i) => ({
+            filename: `gen/f${i}.txt`, status: "modified", patch: "@@ -1 +1 @@\n-a\n+b",
+          })),
+          { filename: "src/new.ts", status: "added", patch: "@@ -0,0 +1 @@\n+export const x = 1;" },
+          { filename: "assets/logo.png", status: "modified" },
+        ];
+      }
+      return [{ filename: "src/b.ts", previous_filename: "src/a.ts", status: "renamed", patch: "@@ -1 +1 @@\n-1\n+2" }];
+    });
+    const host = new GitHubRepoHost({ owner: "acme", repo: "widget", octokit });
+    const diff = await host.getDiff(7);
+    expect(calls.map((c) => c["page"])).toEqual([1, 2]);
+    expect(diff).toContain("diff --git a/src/new.ts b/src/new.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1 @@\n+export const x = 1;\n");
+    expect(diff).toContain("Binary files a/assets/logo.png and b/assets/logo.png differ");
+    expect(diff).toContain("rename from src/a.ts\nrename to src/b.ts\n--- a/src/a.ts\n+++ b/src/b.ts\n");
+  });
+
+  it("getDiff rethrows errors other than too_large", async () => {
+    const octokit = fakeOctokit(() => {
+      throw Object.assign(new Error("Not Found"), { status: 404 });
+    });
+    const host = new GitHubRepoHost({ owner: "acme", repo: "widget", octokit });
+    await expect(host.getDiff(7)).rejects.toThrow(/Not Found/);
+  });
+
   it("postReview refuses non-COMMENT events", async () => {
     const octokit = fakeOctokit(() => ({}));
     const host = new GitHubRepoHost({ owner: "acme", repo: "widget", octokit });

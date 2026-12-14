@@ -23,6 +23,7 @@ import {
   fetchCheckRunsForRef, fetchDefaultBranch, fetchIssueComments,
   fetchOpenIssues, fetchSnapshotPaths,
 } from "./repo-queries.js";
+import { fetchDiffFromFiles, isDiffTooLarge } from "./pr-diff.js";
 
 const require_ = createRequire(import.meta.url);
 
@@ -78,14 +79,15 @@ export class GitHubRepoHost implements RepoHost {
   }
 
   async getDiff(pr: number): Promise<string> {
-    const res = await this.octokit.rest.pulls.get({
-      owner: this.owner,
-      repo: this.repo,
-      pull_number: pr,
-      mediaType: { format: "diff" },
-    });
-    // With mediaType diff, data is the raw diff string.
-    return String(res.data);
+    const params = { owner: this.owner, repo: this.repo, pull_number: pr };
+    try {
+      // With mediaType diff, data is the raw diff string.
+      return String((await this.octokit.rest.pulls.get({ ...params, mediaType: { format: "diff" } })).data);
+    } catch (err) {
+      // GitHub refuses diffs above 20,000 lines (406 too_large); rebuild from per-file patches.
+      if (!isDiffTooLarge(err)) throw err;
+      return fetchDiffFromFiles(this.octokit, this.owner, this.repo, pr);
+    }
   }
 
   async getFile(path: string, ref: string): Promise<string> {
