@@ -102,7 +102,7 @@ export interface ContextRequest {
   budgetChars: number;
 }
 
-interface Pending {
+export interface Pending {
   path: string;
   content: string;
 }
@@ -213,7 +213,7 @@ function distinct(paths: string[]): string[] {
 }
 
 /** Keep whole files while they fit; cut the first file that partly fits; omit the rest. */
-function fitFiles(wanted: Pending[], budget: number, out: ReviewContext): ReviewContext {
+function fitFiles(wanted: readonly Pending[], budget: number, out: ReviewContext): ReviewContext {
   let left = budget;
   const files: ContextFile[] = [];
   for (const { path, content } of wanted) {
@@ -233,6 +233,15 @@ function fitFiles(wanted: Pending[], budget: number, out: ReviewContext): Review
     left -= frame(path, cut, false).length;
   }
   return { ...out, files };
+}
+
+/**
+ * Adds files the verifier asked for to what it was shown. They get the reviewer's fit rules within `budgetChars`;
+ * a file that does not fit is named as omitted, as the reviewer's own omissions are.
+ */
+export function appendFiles(ctx: ReviewContext, added: readonly Pending[], budgetChars: number): ReviewContext {
+  const fitted = fitFiles(added, budgetChars, emptyContext(ctx.path));
+  return { ...ctx, files: [...ctx.files, ...fitted.files], omitted: [...ctx.omitted, ...fitted.omitted] };
 }
 
 function truncateAtLine(text: string, max: number): string {
@@ -263,7 +272,7 @@ function renderNotes(ctx: ReviewContext): string[] {
   return groups.filter(([, items]) => items.length > 0).map(([title, items]) => noteLine(title, items));
 }
 
-function noteLine(title: string, items: readonly string[]): string {
+export function noteLine(title: string, items: readonly string[]): string {
   const all = distinct([...items]);
   const shown = all.slice(0, MAX_NOTE_ITEMS).map((item) => truncate(item, MAX_NOTE_ITEM_CHARS));
   const more = all.length - shown.length;

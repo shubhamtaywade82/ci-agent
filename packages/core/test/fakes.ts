@@ -34,7 +34,7 @@ export class InMemoryAudit implements AuditStore {
 export function autoConfirmVerification(user: string): unknown {
   const candidate = JSON.parse(/Candidate finding \(JSON\): (.+)/.exec(user)?.[1] ?? "{}") as { path?: string; line?: number; quote?: string };
   const quote = candidate.quote ?? evidenceText(user, candidate.line) ?? "";
-  return { verdict: "confirmed", reason: "fake verifier", evidence: [{ path: candidate.path, quote }] };
+  return { verdict: "confirmed", reason: "fake verifier", evidence: [{ path: candidate.path, quote }], absence: [], requests: [] };
 }
 
 /**

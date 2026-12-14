@@ -13,9 +13,9 @@ import { REVIEW_RESULT_SCHEMA } from "./schemas.js";
 import { addTally, emptyTally, type VerificationTally } from "./review-coverage.js";
 import { buildChunkContext, contextBudget, contextStats, emptyContext, renderContext, type ContextCache, type ReviewContext } from "./review-context.js";
 import type { ReviewChunk } from "./review-chunks.js";
-import { PROMPT_VERSION, VERIFY_PROMPT_VERSION, buildSystemPrompt, buildUserPrompt, buildVerifySystemPrompt, buildVerifyUserPrompt } from "./review-prompt.js";
+import { PROMPT_VERSION, buildSystemPrompt, buildUserPrompt } from "./review-prompt.js";
 import type { ReviewRequest } from "./review-request.js";
-import { VERIFICATION_RESULT_SCHEMA, evidenceSources, judgeVerification, type EvidenceSources, type Judgement } from "./review-verify.js";
+import { runVerification, type VerifyRun } from "./review-verify-flow.js";
 import type { AgentAuditEvent, AuditStore, LlmPort, PullRequestRef, RepoHost, ReviewFinding, ReviewResult } from "./types.js";
 
 /** Consecutive provider errors that stop a batch early: the provider is likely down, not the chunk. */
@@ -163,16 +163,15 @@ async function reviewChunk(ctx: RunContext, chunk: ReviewChunk): Promise<Reviewe
  * candidates past it are counted as not verified and never posted.
  */
 async function verifyChunk(ctx: RunContext, chunk: ReviewChunk, context: ReviewContext, candidates: ReviewFinding[]): Promise<VerifiedChunk | ChunkFailure> {
-  const sources = evidenceSources(chunk, context.files);
   const ordered = [...candidates].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
   const out: VerifiedChunk = { findings: [], tally: emptyTally() };
+  const run = verifyRun(ctx);
   for (const [i, candidate] of ordered.entries()) {
-    if (ctx.verifyLeft <= 0) {
+    if (!run.take()) {
       out.tally.notVerified += ordered.length - i;
       break;
     }
-    ctx.verifyLeft -= 1;
-    const judged = await verifyCandidate(ctx, chunk, context, candidate, sources);
+    const judged = await runVerification(run, chunk, context, candidate);
     if ("error" in judged) return judged;
     out.tally[judged.verdict] += 1;
     if (judged.verdict === "confirmed") out.findings.push(candidate);
@@ -180,41 +179,25 @@ async function verifyChunk(ctx: RunContext, chunk: ReviewChunk, context: ReviewC
   return out;
 }
 
-/** One verifier call. Returns the judged verdict, or the audited transport failure. */
-async function verifyCandidate(
-  ctx: RunContext,
-  chunk: ReviewChunk,
-  context: ReviewContext,
-  candidate: ReviewFinding,
-  sources: EvidenceSources,
-): Promise<Judgement | ChunkFailure> {
-  const verifier = ctx.deps.verifier ?? ctx.deps.llm;
-  const maxInputTokens = ctx.deps.manifest.modes.review.maxInputTokens;
-  const user = buildVerifyUserPrompt(ctx.pr, chunk, candidate, renderContext(context));
-  const inputHash = sha256(user);
-  const where = { stage: "verify", chunk: chunk.label, id: chunk.id, path: candidate.path, line: candidate.line };
-  await logEvent(ctx, "llm-request", { promptVersion: VERIFY_PROMPT_VERSION, inputHash, detail: { ...where, tokens: estimateTokens(user) } });
+/** The verification ports of this run, as the verification flow uses them. */
+function verifyRun(ctx: RunContext): VerifyRun {
+  const { deps } = ctx;
+  return {
+    pr: ctx.pr,
+    cache: ctx.files,
+    verifier: deps.verifier ?? deps.llm,
+    redactPaths: deps.manifest.dataPolicy.redactPaths,
+    maxInputTokens: deps.manifest.modes.review.maxInputTokens,
+    take: () => takeVerification(ctx),
+    log: (event, extra) => logEvent(ctx, event, extra),
+  };
+}
 
-  let raw: unknown;
-  try {
-    raw = await verifier.structured({ schema: VERIFICATION_RESULT_SCHEMA, system: buildVerifySystemPrompt(), user: redactSecrets(user), maxInputTokens });
-  } catch (err) {
-    await logEvent(ctx, "llm-reject", { outcome: "failed", detail: { ...where, error: String(err) } });
-    return { error: `fail-closed: verification of chunk ${chunk.label} failed: ${String(err)}`, transport: true };
-  }
-  const judged = judgeVerification(raw, sources);
-  if (judged.problem !== undefined) {
-    await logEvent(ctx, "llm-reject", { outcome: "failed", detail: { ...where, verdict: judged.verdict, problem: judged.problem } });
-  } else {
-    await logEvent(ctx, "llm-response", {
-      promptVersion: VERIFY_PROMPT_VERSION,
-      inputHash,
-      outputHash: sha256(JSON.stringify(raw)),
-      usage: extractUsage(raw),
-      detail: { ...where, verdict: judged.verdict },
-    });
-  }
-  return judged;
+/** Takes one verifier call from the run's budget. False when none is left. */
+function takeVerification(ctx: RunContext): boolean {
+  if (ctx.verifyLeft <= 0) return false;
+  ctx.verifyLeft -= 1;
+  return true;
 }
 
 /**
