@@ -14,6 +14,7 @@ import type {
   RepoHost,
 } from "../src/index.js";
 import { DEFAULT_MANIFEST, parseManifest } from "../src/index.js";
+import { VERIFICATION_RESULT_SCHEMA } from "../src/review-verify.js";
 import { parse as parseYaml } from "yaml";
 
 export class InMemoryAudit implements AuditStore {
@@ -26,9 +27,37 @@ export class InMemoryAudit implements AuditStore {
   }
 }
 
+/**
+ * Verifier answer for a candidate: confirmed, with the candidate's own quote as evidence. Tests of
+ * the verdict logic use their own verifier; this keeps review tests about the review.
+ */
+export function autoConfirmVerification(user: string): unknown {
+  const candidate = JSON.parse(/Candidate finding \(JSON\): (.+)/.exec(user)?.[1] ?? "{}") as { path?: string; line?: number; quote?: string };
+  const quote = candidate.quote ?? evidenceText(user, candidate.line) ?? "";
+  return { verdict: "confirmed", reason: "fake verifier", evidence: [{ path: candidate.path, quote }], absence: [], requests: [] };
+}
+
+/**
+ * Chunk text from the cited line onward, joined until it reaches the quote minimum. A blank or short
+ * line cannot be quoted alone, so a verifier cites the neighbouring code, as this fake does.
+ */
+function evidenceText(user: string, line: number | undefined): string | undefined {
+  const rows = [...user.matchAll(/^[+ -] +(\d+|----) \| (.*)$/gm)];
+  const start = rows.findIndex((m) => Number(m[1]) === line);
+  if (start < 0) return undefined;
+  let text = "";
+  for (const m of rows.slice(start)) {
+    text = text === "" ? (m[2] ?? "") : `${text}\n${m[2] ?? ""}`;
+    if (text.trim().length >= 8) break;
+  }
+  return text;
+}
+
 /** LLM port fake: returns a queued JSON payload per call, records prompts. */
 export class FakeLlm implements LlmPort {
   calls: { system: string; user: string; schema: object }[] = [];
+  /** Verification calls, kept apart from `calls` so review call counts stay meaningful. */
+  verifyCalls: string[] = [];
   queue: unknown[] = [];
   error: Error | null = null;
   private lastPayload: unknown = null;
@@ -38,6 +67,10 @@ export class FakeLlm implements LlmPort {
     system: string;
     user: string;
   }): Promise<T> {
+    if (input.schema === VERIFICATION_RESULT_SCHEMA) {
+      this.verifyCalls.push(input.user);
+      return autoConfirmVerification(input.user) as T;
+    }
     this.calls.push({ system: input.system, user: input.user, schema: input.schema });
     if (this.error) throw this.error;
     if (this.queue.length === 0 && this.lastPayload === null) {
@@ -106,9 +139,10 @@ export class FakeRepoHost implements RepoHost {
   async getDiff(pr: number): Promise<string> {
     return this.diffs.get(pr) ?? "";
   }
+  /** Missing files reject with `status: 404`, as the Octokit adapter's errors do. */
   async getFile(path: string, _ref: string): Promise<string> {
     const f = this.files.get(path);
-    if (f === undefined) throw new Error(`no file ${path}`);
+    if (f === undefined) throw Object.assign(new Error(`no file ${path}`), { status: 404 });
     return f;
   }
   async listPullRequestsForSha(sha: string): Promise<number[]> {

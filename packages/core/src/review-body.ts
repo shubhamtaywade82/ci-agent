@@ -4,7 +4,7 @@
  */
 import { sanitizeMarkdown } from "./text.js";
 import type { ReviewFinding } from "./types.js";
-import type { CoverageReport } from "./review-coverage.js";
+import type { CoverageReport, VerificationTally } from "./review-coverage.js";
 
 export const MARKER = "<!-- nemesis-ci-agent:v1 -->";
 
@@ -31,7 +31,9 @@ export function renderReviewBody(
     return `- **${f.severity}** ${sanitizeMarkdown(`${f.path}:${location}`)} — ${title}${sanitizeMarkdown(f.message)}`;
   });
   const kept = fitLines(findingsLines, FINDINGS_BUDGET);
-  const header = `${coverageHeadline(coverage)}; ${fresh.length} finding(s).`;
+  const header = [`${coverageHeadline(coverage)}; ${fresh.length} finding(s).`, verificationLine(coverage.verification) ?? ""]
+    .filter((s) => s !== "")
+    .join("\n\n");
   const inlineNote = options.inline
     ? []
     : ["Inline comments could not be placed on the diff, so the findings are listed here:", ""];
@@ -54,7 +56,17 @@ export function renderReviewBody(
 
 export function withCoverage(summary: string, coverage: CoverageReport): string {
   const detail = renderCoverageDetail(coverage);
-  return [`${summary} ${coverageHeadline(coverage)}.`, detail].filter((s) => s !== "").join("\n\n");
+  return [`${summary} ${coverageHeadline(coverage)}.`, verificationLine(coverage.verification) ?? "", detail]
+    .filter((s) => s !== "")
+    .join("\n\n");
+}
+
+/** How many candidates were confirmed, refuted, or not decided. Absent when there were no candidates. */
+export function verificationLine(v: VerificationTally | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  const total = v.confirmed + v.refuted + v.unverifiable + v.notVerified;
+  if (total === 0) return undefined;
+  return `Verification: ${v.confirmed} confirmed, ${v.refuted} refuted, ${v.unverifiable} unverifiable, ${v.notVerified} not verified (run budget).`;
 }
 
 /** Status first, so a quiet or partial review never reads as full coverage. */

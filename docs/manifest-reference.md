@@ -15,7 +15,7 @@ behavior. Validation rejects: `autoMerge: true`, `proprietary` +
 | toolchain.passEnv | [] | env variables scan commands may read beyond PATH/HOME/TMPDIR (secrets are never inherited implicitly) |
 | modes.review.autonomy | comment | `comment` \| `issue` \| `draft-pr` ceiling |
 | modes.review.maxChunks | 6 | chunks reviewed per run, not per PR: the diff is split by hunk and line range so every change is in some chunk; uncovered chunks resume on the next run, and the head is recorded as reviewed only when coverage is COMPLETE |
-| modes.review.maxInputTokens | 30000 | per-request input ceiling for one chunk's model call |
+| modes.review.maxInputTokens | 30000 | per-request input ceiling: every review and verification call stays under it; repository context is trimmed, or dropped for that chunk, to fit |
 | modes.fix.optInLabel | nemesis:autofix | label gate before any patch |
 | modes.fix.maxAttempts | 2 | recursion guard for fix branches |
 | modes.fix.maxFiles / maxFileBytes | 5 / 60000 | proposal budgets |
@@ -24,4 +24,5 @@ behavior. Validation rejects: `autoMerge: true`, `proprietary` +
 | modes.scan.maxFindings | 15 | output budget: max issues opened per scan run (the model's list is truncated to it) |
 | policy.allowPaths / denyPaths | src/tests/docs vs .github/locks/.env | glob grammar: `**` dirs, `*` segment, `?` char |
 | dataPolicy.sendSourceToCloud | false | false blocks LLM consultation; `true` needs repository-owner approval |
+| dataPolicy.redactPaths | `**/.env*`, `**/*secret*`, `**/credentials*` | paths never sent to the model. A changed file that matches is excluded from review; an imported file that matches is named, not included as repository context |
 | audit.format | jsonl | append-only, sanitized of token shapes |

@@ -9,7 +9,7 @@
 
 import { sha256 } from "./fingerprint.js";
 import { parseUnifiedDiff, type DiffFile, type DiffHunk } from "./diff.js";
-import { patternToRegex } from "./glob.js";
+import { matchesAny, patternToRegex } from "./glob.js";
 import { DEFAULT_REVIEW_KIND, type ReviewKind } from "./review-request.js";
 import { rankFiles } from "./review-select.js";
 
@@ -70,18 +70,30 @@ export function filterReviewableFiles(paths: string[]): string[] {
   return paths.filter((p) => !NON_REVIEWABLE.some((pat) => patternToRegex(pat).test(p)));
 }
 
-/** Partition a PR diff into bounded chunks that together cover every reviewable change. */
+/** Why a changed file is not sent for review, or undefined when it is. */
+function exclusionReason(file: DiffFile, reviewable: ReadonlySet<string>, redactPaths: readonly string[]): string | undefined {
+  if (!reviewable.has(file.path)) return "excluded by path rule";
+  if (matchesAny(file.path, redactPaths)) return "redacted by dataPolicy.redactPaths";
+  if (file.isBinary) return "binary";
+  return file.hunks.length === 0 ? "no textual changes" : undefined;
+}
+
+/**
+ * Partition a PR diff into bounded chunks that together cover every reviewable change. Files matching
+ * `redactPaths` are excluded: their diff is model input like any other, so the data policy applies here too.
+ */
 export function partitionDiff(
   diff: string,
   tokensPerChunk = DEFAULT_TOKENS_PER_CHUNK,
   kind: ReviewKind = DEFAULT_REVIEW_KIND,
+  redactPaths: readonly string[] = [],
 ): Partition {
   const parsed = parseUnifiedDiff(diff);
   const reviewable = new Set(filterReviewableFiles(parsed.files.map((f) => f.path)));
   const excluded: string[] = [];
   const files: DiffFile[] = [];
   for (const file of parsed.files) {
-    const reason = !reviewable.has(file.path) ? "excluded by path rule" : file.isBinary ? "binary" : file.hunks.length === 0 ? "no textual changes" : undefined;
+    const reason = exclusionReason(file, reviewable, redactPaths);
     if (reason !== undefined) excluded.push(`${file.path} (${reason})`);
     else files.push(file);
   }

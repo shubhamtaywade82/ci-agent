@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { runReview, parseLedger } from "../src/review.js";
 import { nextCoverage, parseCoverage, planBatch, serializeCoverage } from "../src/review-coverage.js";
 import type { LlmPort, PullRequestRef } from "../src/types.js";
-import { FakeRepoHost, InMemoryAudit, PR, testManifest } from "./fakes.js";
+import { VERIFICATION_RESULT_SCHEMA } from "../src/review-verify.js";
+import { FakeRepoHost, InMemoryAudit, PR, autoConfirmVerification, testManifest } from "./fakes.js";
 
 const fileDiff = (path: string, body: string) =>
   `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1,1 @@\n+${body}\n`;
@@ -14,7 +15,8 @@ const INVALID = { nonsense: true };
 class ScriptedLlm implements LlmPort {
   calls: string[] = [];
   constructor(private readonly answer: (path: string, call: number) => unknown) {}
-  async structured<T>(input: { user: string }): Promise<T> {
+  async structured<T>(input: { schema: object; user: string }): Promise<T> {
+    if (input.schema === VERIFICATION_RESULT_SCHEMA) return autoConfirmVerification(input.user) as T;
     const path = /Diff chunk — (\S+)/.exec(input.user)?.[1] ?? "?";
     this.calls.push(path);
     const out = this.answer(path, this.calls.length);
