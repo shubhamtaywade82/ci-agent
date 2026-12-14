@@ -5,6 +5,11 @@ name: action-bundle
 # committing the result so `uses: ./action` runs on a clean runner with no
 # install step at agent-execution time. No-ops (green) until the action
 # sources have landed on this branch.
+#
+# Branches other than the default branch get the rebuilt bundle committed back.
+# The default branch is protected (changes only through a PR, required `verify`
+# check), so there the job only checks that the committed bundle and lockfile
+# are current and fails with instructions when they are not.
 
 on:
   push:
@@ -69,6 +74,9 @@ jobs:
         run: npm run typecheck && npm test && npm run build
       - name: Commit bundle, lockfile and legacy cleanup
         if: steps.guard.outputs.ready == 'true'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git config user.name "ci-agent-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -77,5 +85,10 @@ jobs:
             echo "bundle and lockfile already current"
             exit 0
           fi
+          if [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            git --no-pager diff --cached --stat
+            echo "::error title=Stale action bundle::action/dist/index.js or package-lock.json on ${DEFAULT_BRANCH} is out of date. ${DEFAULT_BRANCH} only accepts changes through a PR: run 'npm install && npm run build && npm run bundle:action' on a branch and merge it."
+            exit 1
+          fi
           git commit -m "chore(action): rebuild dist bundle, refresh lockfile, drop legacy layout [skip ci]"
-          git push origin HEAD:"${{ github.ref_name }}"
+          git push origin HEAD:"${REF_NAME}"
