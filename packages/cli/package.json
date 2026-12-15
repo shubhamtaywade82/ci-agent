@@ -26,7 +26,7 @@
     "@nemesis-oss/ci-agent-ollama-cloud": "^0.6.2",
     "@nemesis-oss/ci-agent-github": "^0.6.2",
     "@nemesis-oss/ci-agent-toolchains": "^0.6.2",
-    "@nemesis-oss/ollama-sdk": "^1.27.3",
+    "@nemesis-oss/ollama-sdk": "^1.29.0",
     "yaml": "^2.9.0"
   },
   "files": [

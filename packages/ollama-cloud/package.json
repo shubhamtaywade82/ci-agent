@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@nemesis-oss/ci-agent-core": "^0.6.2",
-    "@nemesis-oss/ollama-sdk": "^1.27.3",
+    "@nemesis-oss/ollama-sdk": "^1.29.0",
     "ajv": "^8.20.0"
   },
   "files": [
