@@ -10,6 +10,14 @@ name: action-bundle
 # The default branch is protected (changes only through a PR, required `verify`
 # check), so there the job only checks that the committed bundle and lockfile
 # are current and fails with instructions when they are not.
+#
+# `bundle` is a required check, so it must report on every PR head:
+# - pull_request runs on every PR with no path filter and only checks; it never
+#   commits. A PR that touches no bundled sources reports green.
+# - A commit pushed back with GITHUB_TOKEN starts no workflow, so after the push
+#   this job dispatches verify.yml and itself on the branch. workflow_dispatch is
+#   the one event a GITHUB_TOKEN call does start, and its check runs attach to the
+#   new head commit, where the required checks look for them.
 
 on:
   push:
@@ -20,19 +28,25 @@ on:
       - package-lock.json
       - scripts/bundle-action.mjs
       - .github/workflows/action-bundle.yml
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: action-bundle-${{ github.ref }}
+  # The event is part of the group so the run this job dispatches at the end
+  # does not cancel the push run that dispatched it.
+  group: action-bundle-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   bundle:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write # commit the rebuilt bundle back (never on pull_request)
+      actions: write # dispatch the required checks on the new head
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -72,11 +86,23 @@ jobs:
       - name: Verify the offline pipeline
         if: steps.guard.outputs.ready == 'true'
         run: npm run typecheck && npm test && npm run build
+      - name: Check the PR's bundle and lockfile are current
+        if: steps.guard.outputs.ready == 'true' && github.event_name == 'pull_request'
+        run: |
+          git add action/dist/index.js package-lock.json
+          if git diff --cached --quiet; then
+            echo "bundle and lockfile already current"
+            exit 0
+          fi
+          git --no-pager diff --cached --stat
+          echo "::error title=Stale action bundle::action/dist/index.js or package-lock.json is out of date on this PR. A branch in this repository gets the rebuilt bundle committed by the push run, which then re-runs the required checks on the new head. From a fork, run 'npm install && npm run build && npm run bundle:action' and push the result."
+          exit 1
       - name: Commit bundle, lockfile and legacy cleanup
-        if: steps.guard.outputs.ready == 'true'
+        if: steps.guard.outputs.ready == 'true' && github.event_name != 'pull_request'
         env:
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "ci-agent-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -90,5 +116,9 @@ jobs:
             echo "::error title=Stale action bundle::action/dist/index.js or package-lock.json on ${DEFAULT_BRANCH} is out of date. ${DEFAULT_BRANCH} only accepts changes through a PR: run 'npm install && npm run build && npm run bundle:action' on a branch and merge it."
             exit 1
           fi
-          git commit -m "chore(action): rebuild dist bundle, refresh lockfile, drop legacy layout [skip ci]"
+          git commit -m "chore(action): rebuild dist bundle, refresh lockfile, drop legacy layout"
           git push origin HEAD:"${REF_NAME}"
+          # The push above used GITHUB_TOKEN, so it starts no workflow and the new
+          # head would never get the required checks. Dispatch them on it.
+          gh workflow run verify.yml --ref "${REF_NAME}"
+          gh workflow run action-bundle.yml --ref "${REF_NAME}"

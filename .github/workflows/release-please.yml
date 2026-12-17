@@ -46,6 +46,10 @@ jobs:
   release-please:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # dispatch the required checks on the release PR
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
     steps:
@@ -54,6 +58,28 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # release-please pushes the release PR branch with GITHUB_TOKEN, which starts
+      # no workflow, so the required `verify` and `bundle` checks would never report
+      # on the release PR. Dispatch them on its branch; workflow_dispatch is the one
+      # event a GITHUB_TOKEN call does start.
+      - name: Run the required checks on the open release PR
+        if: steps.release.outputs.releases_created != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branches="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=main&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY) | select(any(.labels[]; .name == "autorelease: pending")) | .head.ref')"
+          if [ -z "$branches" ]; then
+            echo "no open release PR"
+            exit 0
+          fi
+          while IFS= read -r branch; do
+            echo "dispatching verify and action-bundle on ${branch}"
+            gh workflow run verify.yml --ref "$branch"
+            gh workflow run action-bundle.yml --ref "$branch"
+          done <<< "$branches"
 
   publish:
     needs: release-please
