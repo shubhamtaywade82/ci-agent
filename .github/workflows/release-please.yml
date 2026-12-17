@@ -55,6 +55,49 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
+  # Branches pushed with GITHUB_TOKEN get no workflow runs: the release PR branch
+  # that release-please updates, and Dependabot branches after action-bundle's
+  # rebuild job commits the bundle back. Their heads would never get the
+  # required `verify` and `bundle` checks. On each push to main this job starts
+  # both on every open pull request from this repository whose head has neither
+  # check yet; workflow_dispatch is the one event a GITHUB_TOKEN call does start.
+  # It is the only job in the repository that holds `actions: write`, and it
+  # runs no repository code or third-party action.
+  pr-checks:
+    needs: release-please
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.release-please.outputs.releases_created != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+      pull-requests: read
+    steps:
+      - name: Run the required checks on PR heads that have none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prs="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=main&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY) | "\(.head.ref) \(.head.sha)"')"
+          if [ -z "$prs" ]; then
+            echo "no open pull requests from this repository"
+            exit 0
+          fi
+          while read -r branch sha; do
+            for check in verify bundle; do
+              count="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/check-runs?check_name=${check}&per_page=1" --jq '.total_count')"
+              if [ "$count" = "0" ]; then
+                echo "dispatching checks on ${branch} (${sha}): no ${check} check"
+                gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+                gh workflow run action-bundle.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+                break
+              fi
+            done
+          done <<< "$prs"
+
   publish:
     needs: release-please
     # Publish only from main. Without the ref check, a workflow_dispatch from any

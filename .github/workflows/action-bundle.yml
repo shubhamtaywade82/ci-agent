@@ -1,40 +1,53 @@
 name: action-bundle
 
 # Rebuilds the committed composite-action bundle (action/dist/index.js),
-# resolves the npm lockfile and removes the legacy single-package layout,
-# committing the result so `uses: ./action` runs on a clean runner with no
-# install step at agent-execution time. No-ops (green) until the action
-# sources have landed on this branch.
+# resolves the npm lockfile and removes the legacy single-package layout, so
+# `uses: ./action` runs on a clean runner with no install step at
+# agent-execution time. No-ops (green) until the action sources have landed on
+# this branch.
 #
-# Branches other than the default branch get the rebuilt bundle committed back.
-# The default branch is protected (changes only through a PR, required `verify`
-# check), so there the job only checks that the committed bundle and lockfile
-# are current and fails with instructions when they are not.
+# Two jobs:
+# - `bundle` is the required check. It runs on every pull request, push and
+#   dispatch, with no path filter, so every PR head gets it. It is read-only:
+#   `contents: read`, no persisted git credentials, no secrets, and no
+#   permission to start workflows. It fails with instructions when the
+#   committed bundle or lockfile is out of date.
+# - `rebuild` runs only on a push to a branch other than the default branch and
+#   commits the rebuilt bundle back with `contents: write`. It never runs on a
+#   pull request event and cannot start workflows.
+#
+# A commit pushed back with GITHUB_TOKEN starts no workflow, so its new head has
+# no checks yet. The `pr-checks` job in release-please.yml, which runs only on a
+# push to main, starts verify.yml and this workflow on such heads. It is the
+# only job in the repository that may start other workflows.
+#
+# Never put a skip-CI marker anywhere in a commit message here, body included:
+# GitHub reads the whole message and then starts no push run.
 
 on:
+  pull_request:
   push:
-    paths:
-      - action/src/**
-      - action/action.yml
-      - packages/**
-      - package-lock.json
-      - scripts/bundle-action.mjs
-      - .github/workflows/action-bundle.yml
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: action-bundle-${{ github.ref }}
+  # The event is part of the group so a pull_request run and a push run on the
+  # same branch do not cancel each other.
+  group: action-bundle-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   bundle:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -72,11 +85,64 @@ jobs:
       - name: Verify the offline pipeline
         if: steps.guard.outputs.ready == 'true'
         run: npm run typecheck && npm test && npm run build
+      - name: Check bundle and lockfile are current
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          git add action/dist/index.js package-lock.json
+          if git diff --cached --quiet; then
+            echo "bundle and lockfile are current"
+            exit 0
+          fi
+          git --no-pager diff --cached --stat
+          echo "::error title=Stale action bundle::action/dist/index.js or package-lock.json is out of date. Run 'npm install && npm run build && npm run bundle:action' and commit the result. On a branch in this repository the rebuild job commits it for you."
+          exit 1
+
+  rebuild:
+    if: github.event_name == 'push' && github.ref_name != github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # commit the rebuilt bundle back
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Guard - action sources present?
+        id: guard
+        run: |
+          if [ -f scripts/bundle-action.mjs ] && [ -f action/src/index.ts ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "action sources not landed on this branch yet; nothing to bundle"
+          fi
+      - name: Remove legacy single-package layout (idempotent)
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          git rm -r --ignore-unmatch \
+            action.yml tsconfig.build.json \
+            src/action.ts src/audit.ts src/autofix.ts src/cli.ts src/config.ts \
+            src/event-validation.ts src/github.ts src/index.ts src/ollama.ts \
+            src/policy.ts src/review.ts src/scan.ts src/schemas.ts src/types.ts \
+            src/workspace.ts \
+            tests/autofix.test.ts tests/config.test.ts tests/event-validation.test.ts \
+            tests/policy.test.ts tests/review.test.ts tests/scan.test.ts \
+            tests/workspace.test.ts
+      - name: Resolve dependencies (creates package-lock.json on first run)
+        if: steps.guard.outputs.ready == 'true'
+        run: npm install --no-audit --no-fund
+      - name: Build workspace packages
+        if: steps.guard.outputs.ready == 'true'
+        run: npm run build
+      - name: Bundle the action entrypoint
+        if: steps.guard.outputs.ready == 'true'
+        run: npm run bundle:action
       - name: Commit bundle, lockfile and legacy cleanup
         if: steps.guard.outputs.ready == 'true'
         env:
           REF_NAME: ${{ github.ref_name }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git config user.name "ci-agent-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -85,10 +151,5 @@ jobs:
             echo "bundle and lockfile already current"
             exit 0
           fi
-          if [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
-            git --no-pager diff --cached --stat
-            echo "::error title=Stale action bundle::action/dist/index.js or package-lock.json on ${DEFAULT_BRANCH} is out of date. ${DEFAULT_BRANCH} only accepts changes through a PR: run 'npm install && npm run build && npm run bundle:action' on a branch and merge it."
-            exit 1
-          fi
-          git commit -m "chore(action): rebuild dist bundle, refresh lockfile, drop legacy layout [skip ci]"
+          git commit -m "chore(action): rebuild dist bundle, refresh lockfile, drop legacy layout"
           git push origin HEAD:"${REF_NAME}"
