@@ -3,6 +3,11 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    groups:
+      # init, analyze and autobuild must run the same CodeQL version, or analyze
+      # fails. One PR moves them together.
+      codeql-action:
+        patterns: ["github/codeql-action", "github/codeql-action/*"]
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
