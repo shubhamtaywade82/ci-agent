@@ -23,7 +23,7 @@
     "@octokit/plugin-paginate-rest": "^16.0.0",
     "@octokit/plugin-rest-endpoint-methods": "^18.0.0",
     "@octokit/rest": "^22.0.1",
-    "fflate": "^0.8.3"
+    "fflate": "^0.8.4"
   },
   "files": [
     "dist",
