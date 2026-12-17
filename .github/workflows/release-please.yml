@@ -46,10 +46,6 @@ jobs:
   release-please:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: write # dispatch the required checks on the release PR
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
     steps:
@@ -59,12 +55,21 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      # release-please pushes the release PR branch with GITHUB_TOKEN, which starts
-      # no workflow, so the required `verify` and `bundle` checks would never report
-      # on the release PR. Dispatch them on its branch; workflow_dispatch is the one
-      # event a GITHUB_TOKEN call does start.
+  # release-please pushes the release PR branch with GITHUB_TOKEN, which starts no
+  # workflow, so the required `verify` and `bundle` checks would never report on
+  # the release PR. This job starts both on its branch; workflow_dispatch is the
+  # one event a GITHUB_TOKEN call does start. It holds the only `actions: write`
+  # in this workflow and runs no repository code or third-party action.
+  release-pr-checks:
+    needs: release-please
+    if: needs.release-please.outputs.releases_created != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
       - name: Run the required checks on the open release PR
-        if: steps.release.outputs.releases_created != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -77,8 +82,8 @@ jobs:
           fi
           while IFS= read -r branch; do
             echo "dispatching verify and action-bundle on ${branch}"
-            gh workflow run verify.yml --ref "$branch"
-            gh workflow run action-bundle.yml --ref "$branch"
+            gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+            gh workflow run action-bundle.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
           done <<< "$branches"
 
   publish:

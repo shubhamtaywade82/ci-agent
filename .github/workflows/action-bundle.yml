@@ -12,33 +12,28 @@ name: action-bundle
 # are current and fails with instructions when they are not.
 #
 # `bundle` is a required check, so it must report on every PR head:
-# - pull_request runs on every PR with no path filter and only checks; it never
-#   commits. A PR that touches no bundled sources reports green.
-# - A commit pushed back with GITHUB_TOKEN starts no workflow, so after the push
-#   this job dispatches verify.yml and itself on the branch. workflow_dispatch is
-#   the one event a GITHUB_TOKEN call does start, and its check runs attach to the
-#   new head commit, where the required checks look for them.
+# - It runs on every push, with no path filter, so a PR that touches no bundled
+#   sources still gets a green `bundle`.
+# - A commit pushed back with GITHUB_TOKEN starts no workflow. After such a push
+#   the `redispatch` job starts verify.yml and this workflow on the branch.
+#   workflow_dispatch is the one event a GITHUB_TOKEN call does start, and its
+#   check runs attach to the new head commit, where the required checks look.
+# - Only `redispatch` holds `actions: write`, and it checks out and runs no
+#   repository code, so branch code in `bundle` can never start or cancel a
+#   workflow (release-please.yml publishes to npm on dispatch).
 # - Never put a skip-CI marker anywhere in a commit message here, body included:
-#   GitHub reads the whole message and then starts no push or pull_request run.
+#   GitHub reads the whole message and then starts no push run.
 
 on:
   push:
-    paths:
-      - action/src/**
-      - action/action.yml
-      - packages/**
-      - package-lock.json
-      - scripts/bundle-action.mjs
-      - .github/workflows/action-bundle.yml
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # The event is part of the group so the run this job dispatches at the end
-  # does not cancel the push run that dispatched it.
+  # The event is part of the group so the run `redispatch` starts does not
+  # cancel the push run that started it.
   group: action-bundle-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -47,8 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # commit the rebuilt bundle back (never on pull_request)
-      actions: write # dispatch the required checks on the new head
+      contents: write # commit the rebuilt bundle back
+    outputs:
+      pushed: ${{ steps.commit.outputs.pushed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -88,23 +84,12 @@ jobs:
       - name: Verify the offline pipeline
         if: steps.guard.outputs.ready == 'true'
         run: npm run typecheck && npm test && npm run build
-      - name: Check the PR's bundle and lockfile are current
-        if: steps.guard.outputs.ready == 'true' && github.event_name == 'pull_request'
-        run: |
-          git add action/dist/index.js package-lock.json
-          if git diff --cached --quiet; then
-            echo "bundle and lockfile already current"
-            exit 0
-          fi
-          git --no-pager diff --cached --stat
-          echo "::error title=Stale action bundle::action/dist/index.js or package-lock.json is out of date on this PR. A branch in this repository gets the rebuilt bundle committed by the push run, which then re-runs the required checks on the new head. From a fork, run 'npm install && npm run build && npm run bundle:action' and push the result."
-          exit 1
       - name: Commit bundle, lockfile and legacy cleanup
-        if: steps.guard.outputs.ready == 'true' && github.event_name != 'pull_request'
+        id: commit
+        if: steps.guard.outputs.ready == 'true'
         env:
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "ci-agent-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -120,7 +105,23 @@ jobs:
           fi
           git commit -m "chore(action): rebuild dist bundle, refresh lockfile, drop legacy layout"
           git push origin HEAD:"${REF_NAME}"
-          # The push above used GITHUB_TOKEN, so it starts no workflow and the new
-          # head would never get the required checks. Dispatch them on it.
-          gh workflow run verify.yml --ref "${REF_NAME}"
-          gh workflow run action-bundle.yml --ref "${REF_NAME}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+  # The push above used GITHUB_TOKEN, so it starts no workflow and the new head
+  # would never get the required checks. This job starts them on it. It holds the
+  # only `actions: write` here and runs no repository code: no checkout, no npm.
+  redispatch:
+    needs: bundle
+    if: needs.bundle.outputs.pushed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the required checks on the new head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref "$REF_NAME"
+          gh workflow run action-bundle.yml --repo "$GITHUB_REPOSITORY" --ref "$REF_NAME"
