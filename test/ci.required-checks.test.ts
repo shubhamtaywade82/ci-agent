@@ -3,10 +3,13 @@
 //
 // A push made with GITHUB_TOKEN starts no workflow, and a path-filtered trigger
 // skips PRs that touch none of its paths. Either one leaves a required check
-// that never reports, and the PR can never merge. These checks are mechanical,
-// on the workflow text, so a later edit that brings either back fails here.
+// that never reports, and the PR can never merge. The fix must not widen what
+// PR code can do: the PR check is read-only, and only a job that runs on a push
+// to main and runs no repository code may start other workflows (release-please
+// publishes to npm on dispatch). These checks are mechanical, on the workflow
+// text, so a later edit that breaks either rule fails here.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -63,15 +66,37 @@ function job(yaml: string, id: string): string {
     .join("\n");
 }
 
+function jobIds(yaml: string): string[] {
+  const lines = yaml.split("\n");
+  const jobsAt = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+  return lines
+    .slice(jobsAt + 1)
+    .map((line) => line.match(/^ {2}([\w-]+):\s*$/)?.[1])
+    .filter((id): id is string => id !== undefined);
+}
+
+function topLevel(yaml: string): string {
+  return yaml
+    .slice(0, yaml.indexOf("\njobs:"))
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+}
+
 const bundle = read("action-bundle.yml");
 const verify = read("verify.yml");
 const release = read("release-please.yml");
+const workflows = readdirSync(join(root, ".github/workflows"))
+  .filter((name) => /\.ya?ml$/.test(name))
+  .map((name): [string, string] => [name, read(name)]);
 
 describe("required checks report on every PR head", () => {
-  it("runs `bundle` on every push, with no path filter", () => {
+  it("runs `bundle` on every pull_request and push, with no path filter", () => {
     const on = triggers(bundle);
-    expect(on.has("push")).toBe(true);
-    expect(on.get("push")?.some((line) => /^(paths|paths-ignore|branches-ignore):/.test(line))).toBe(false);
+    for (const event of ["pull_request", "push"]) {
+      expect(on.has(event)).toBe(true);
+      expect(on.get(event)?.some((line) => /^(paths|paths-ignore|branches-ignore):/.test(line))).toBe(false);
+    }
   });
 
   it("runs `verify` on every pull_request, with no path filter", () => {
@@ -85,55 +110,66 @@ describe("required checks report on every PR head", () => {
     expect(triggers(verify).has("workflow_dispatch")).toBe(true);
   });
 
-  it("starts the required checks after pushing the rebuilt bundle", () => {
-    const commit = step(bundle, "Commit bundle, lockfile and legacy cleanup");
-    expect(commit.indexOf("git push")).toBeGreaterThan(-1);
-    expect(commit).toMatch(/pushed=true/);
-    const redispatch = job(bundle, "redispatch");
-    expect(redispatch).toMatch(/needs\.bundle\.outputs\.pushed == 'true'/);
-    expect(redispatch).toMatch(/gh workflow run verify\.yml/);
-    expect(redispatch).toMatch(/gh workflow run action-bundle\.yml/);
-  });
-
   it("does not mark the commit-back [skip ci]", () => {
     expect(bundle).not.toMatch(/\[skip ci\]|\[ci skip\]/i);
   });
 
-  it("starts the required checks on the release-please PR", () => {
-    const checks = job(release, "release-pr-checks");
+  it("starts the required checks on same-repo PR heads that have none, after each push to main", () => {
+    const checks = job(release, "pr-checks");
+    expect(checks).toMatch(/github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
+    expect(checks).toMatch(/\.head\.repo\.full_name == env\.GITHUB_REPOSITORY/);
+    expect(checks).toMatch(/check-runs\?check_name=/);
     expect(checks).toMatch(/gh workflow run verify\.yml/);
     expect(checks).toMatch(/gh workflow run action-bundle\.yml/);
-    expect(checks).toMatch(/autorelease: pending/);
   });
 });
 
-// actions: write can start release-please.yml, which publishes to npm. It must sit
-// only on jobs that run no repository code and no third-party action.
-describe("actions: write stays away from code", () => {
-  const holders: Array<[string, string, string]> = [
-    ["action-bundle.yml", bundle, "redispatch"],
-    ["release-please.yml", release, "release-pr-checks"],
-  ];
-
-  it.each(holders)("%s: only the code-free job holds actions: write", (_file, yaml, holder) => {
-    const lines = yaml.split("\n");
-    const jobsAt = lines.findIndex((line) => /^jobs:\s*$/.test(line));
-    const ids = lines
-      .slice(jobsAt + 1)
-      .map((line) => line.match(/^ {2}([\w-]+):\s*$/)?.[1])
-      .filter((id): id is string => id !== undefined);
-    const writers = ids.filter((id) => /actions:\s*write/.test(job(yaml, id)));
-    expect(writers).toEqual([holder]);
-    const topLevel = yaml
-      .slice(0, yaml.indexOf("\njobs:"))
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("#"))
-      .join("\n");
-    expect(topLevel).not.toMatch(/actions:\s*write/);
+describe("the PR check is read-only", () => {
+  it("`bundle` holds contents: read only, keeps no git credentials and reads no secrets", () => {
+    const text = job(bundle, "bundle");
+    expect(text).toMatch(/permissions:\s*\n\s*contents: read\s*\n/);
+    expect(text).not.toMatch(/:\s*write/);
+    expect(text).toMatch(/persist-credentials: false/);
+    expect(text).not.toMatch(/secrets\./);
+    expect(text).not.toMatch(/git push|gh workflow run/);
   });
 
-  it.each(holders)("%s: the job holding actions: write runs no checkout, npm or action", (_file, yaml, holder) => {
-    const text = job(yaml, holder);
+  it("only the push-only `rebuild` job commits back, and never on a pull request", () => {
+    const writers = jobIds(bundle).filter((id) => /contents:\s*write/.test(job(bundle, id)));
+    expect(writers).toEqual(["rebuild"]);
+    const text = job(bundle, "rebuild");
+    expect(text).toMatch(/if: github\.event_name == 'push' && github\.ref_name != github\.event\.repository\.default_branch/);
+    expect(text).not.toMatch(/secrets\.|gh workflow run/);
+    expect(topLevel(bundle)).toMatch(/permissions:\s*\n\s*contents: read/);
+  });
+
+  it("no workflow uses pull_request_target", () => {
+    for (const [, yaml] of workflows) expect(triggers(yaml).has("pull_request_target")).toBe(false);
+  });
+});
+
+// actions: write can start release-please.yml, which publishes to npm. Only one job
+// in the repository may hold it: one that runs on a push to main and runs no
+// repository code and no third-party action.
+describe("only the main-push release job may start workflows", () => {
+  it("pr-checks in release-please.yml is the only holder of actions: write", () => {
+    const holders = workflows.flatMap(([name, yaml]) => [
+      ...(/actions:\s*write/.test(topLevel(yaml)) ? [`${name}:<top level>`] : []),
+      ...jobIds(yaml)
+        .filter((id) => /actions:\s*write/.test(job(yaml, id)))
+        .map((id) => `${name}:${id}`),
+    ]);
+    expect(holders).toEqual(["release-please.yml:pr-checks"]);
+  });
+
+  it("release-please.yml runs only on pushes to main and manual dispatch", () => {
+    const on = triggers(release);
+    expect([...on.keys()].sort()).toEqual(["push", "workflow_dispatch"]);
+    expect(on.get("push")).toEqual(["branches: [main]"]);
+  });
+
+  it("the job holding actions: write runs no checkout, npm or action", () => {
+    const text = job(release, "pr-checks");
     expect(text).not.toMatch(/uses:/);
     expect(text).not.toMatch(/\bnpm\b|\bnode\b/);
   });
