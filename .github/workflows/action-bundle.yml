@@ -18,6 +18,8 @@ name: action-bundle
 #   this job dispatches verify.yml and itself on the branch. workflow_dispatch is
 #   the one event a GITHUB_TOKEN call does start, and its check runs attach to the
 #   new head commit, where the required checks look for them.
+# - Never put a skip-CI marker anywhere in a commit message here, body included:
+#   GitHub reads the whole message and then starts no push or pull_request run.
 
 on:
   push:
