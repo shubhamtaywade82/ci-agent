@@ -9,6 +9,7 @@
 
 import { estimateTokens, sha256 } from "./fingerprint.js";
 import { redactSecrets } from "./glob.js";
+import { classifyLlmUnavailable } from "./llm-errors.js";
 import { absenceChecks } from "./review-absence.js";
 import type { ReviewChunk } from "./review-chunks.js";
 import { appendFiles, contextBudget, renderContext, type ContextCache, type ReviewContext } from "./review-context.js";
@@ -116,6 +117,14 @@ async function ask(run: VerifyRun, chunk: ReviewChunk, candidate: ReviewFinding,
   try {
     raw = await run.verifier.structured({ schema: VERIFICATION_RESULT_SCHEMA, system: buildVerifySystemPrompt(), user: redactSecrets(user), maxInputTokens: run.maxInputTokens });
   } catch (err) {
+    const unavailable = classifyLlmUnavailable(err);
+    if (unavailable) {
+      await run.log("llm-reject", {
+        outcome: "skipped",
+        detail: { ...where, kind: unavailable.kind, status: unavailable.status, error: unavailable.message },
+      });
+      throw unavailable;
+    }
     await run.log("llm-reject", { outcome: "failed", detail: { ...where, error: String(err) } });
     return { error: `fail-closed: verification of chunk ${chunk.label} failed: ${String(err)}`, transport: true };
   }
