@@ -23,6 +23,7 @@
 
 import { buildAnchorLines } from "./diff.js";
 import { findingFingerprint, truncate } from "./fingerprint.js";
+import { classifyLlmUnavailable } from "./llm-errors.js";
 import { auditAppend, reviewBatch, type ReviewDeps, type RunContext } from "./review-batch.js";
 import { MARKER, renderInlineComment, renderReviewBody, withCoverage } from "./review-body.js";
 import { partitionDiff } from "./review-chunks.js";
@@ -97,7 +98,31 @@ export async function runReview(pr: PullRequestRef, deps: ReviewDeps): Promise<R
   const currentIds = new Set(chunks.map((c) => c.id));
   const priorCovered = new Set([...(ledger.coverage.get(request.kind) ?? [])].filter((id) => currentIds.has(id)));
   const { batch, pending } = planBatch(chunks, priorCovered, manifest.modes.review.maxChunks);
-  const result = await reviewBatch(ctx, batch, buildAnchorLines(diff));
+  let result: Awaited<ReturnType<typeof reviewBatch>>;
+  try {
+    result = await reviewBatch(ctx, batch, buildAnchorLines(diff));
+  } catch (err) {
+    const unavailable = classifyLlmUnavailable(err);
+    if (!unavailable) throw err;
+    // Provider auth/billing/quota is an explicit benign skip: no review, no
+    // ledger change, and the next run retries the same head.
+    await auditAppend(audit, ctx.repo, "review", ctx.task, "task-skip", {
+      outcome: "skipped",
+      detail: {
+        kind: request.kind,
+        reason: "llm-unavailable",
+        providerErrorKind: unavailable.kind,
+        ...(unavailable.status !== undefined ? { status: unavailable.status } : {}),
+        error: unavailable.message,
+      },
+    });
+    return {
+      posted: false,
+      findings: 0,
+      skipped: 0,
+      skipReasons: [{ code: "llm-unavailable", detail: `${unavailable.kind}: ${unavailable.message}` }],
+    };
+  }
 
   const reviewedIds = result.reviewed.map((c) => c.id);
   const coverage = buildCoverageReport({

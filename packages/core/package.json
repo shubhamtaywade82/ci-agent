@@ -1,6 +1,6 @@
 {
   "name": "@nemesis-oss/ci-agent-core",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Repo-agnostic CI agent core: ports, policy engine, manifest, task router, and review/fix/scan orchestrators. Deterministic tools first; LLM advisory layer isolated behind a fail-closed port.",
   "type": "module",
   "license": "MIT",
@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "ajv": "^8.21.0",
-    "@agentic-sdlc-kit/contracts": "^2.10.1"
+    "@agentic-sdlc-kit/contracts": "^2.18.0"
   },
   "devDependencies": {
     "yaml": "^2.9.0"

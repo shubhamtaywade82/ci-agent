@@ -23,7 +23,7 @@
 
 import { OllamaClient } from "@nemesis-oss/ollama-sdk";
 import { Ajv } from "ajv";
-import { estimateTokens, redactSecrets, truncate } from "@nemesis-oss/ci-agent-core";
+import { classifyLlmUnavailable, estimateTokens, redactSecrets, truncate } from "@nemesis-oss/ci-agent-core";
 import type { LlmPort, LlmUsageInfo } from "@nemesis-oss/ci-agent-core";
 
 const ajv = new Ajv({ allErrors: true });
@@ -98,20 +98,26 @@ export class OllamaCloudLlm implements LlmPort {
     // Redact before the wire, then truncate as a final hard cap.
     const user = redactSecrets(input.user);
 
-    const res = await this.client.chat({
-      model: this.model,
-      stream: false,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      options: {
-        temperature: this.temperature,
-        seed: this.seed,
-        // Omitted, not zero: num_predict 0 would stop generation at once, so "auto" must leave the key out.
-        ...(input.maxOutputTokens === undefined ? {} : { num_predict: input.maxOutputTokens }),
-      },
-    });
+    const res = await this.client
+      .chat({
+        model: this.model,
+        stream: false,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+        options: {
+          temperature: this.temperature,
+          seed: this.seed,
+          // Omitted, not zero: num_predict 0 would stop generation at once, so "auto" must leave the key out.
+          ...(input.maxOutputTokens === undefined ? {} : { num_predict: input.maxOutputTokens }),
+        },
+      })
+      .catch((err: unknown) => {
+        // Auth/billing/quota rejections are provider availability, not model
+        // failures. Surface them as typed errors so advisory callers skip.
+        throw classifyLlmUnavailable(err) ?? err;
+      });
 
     const text = res?.message?.content;
     if (typeof text !== "string" || text.trim().length === 0) {

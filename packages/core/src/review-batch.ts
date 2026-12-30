@@ -8,6 +8,7 @@ import { Ajv } from "ajv";
 import { buildAnchorLines, resolveAnchoredLine, resolveEndLine } from "./diff.js";
 import { estimateTokens, sha256 } from "./fingerprint.js";
 import { redactSecrets } from "./glob.js";
+import { classifyLlmUnavailable } from "./llm-errors.js";
 import type { AgentManifest } from "./manifest.js";
 import { REVIEW_RESULT_SCHEMA } from "./schemas.js";
 import { addTally, emptyTally, type VerificationTally } from "./review-coverage.js";
@@ -138,6 +139,14 @@ async function reviewChunk(ctx: RunContext, chunk: ReviewChunk): Promise<Reviewe
   try {
     raw = await llm.structured({ schema: REVIEW_RESULT_SCHEMA, system: buildSystemPrompt(ctx.request), user: redactSecrets(user), maxInputTokens });
   } catch (err) {
+    const unavailable = classifyLlmUnavailable(err);
+    if (unavailable) {
+      await logEvent(ctx, "llm-reject", {
+        outcome: "skipped",
+        detail: { chunk: chunk.label, id: chunk.id, kind: unavailable.kind, status: unavailable.status, error: unavailable.message },
+      });
+      throw unavailable;
+    }
     await logEvent(ctx, "llm-reject", { outcome: "failed", detail: { chunk: chunk.label, id: chunk.id, error: String(err) } });
     return { error: `fail-closed: chunk ${chunk.label}: ${String(err)}`, transport: true };
   }
