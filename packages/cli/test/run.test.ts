@@ -195,6 +195,133 @@ describe("run — review mode wiring", () => {
     expect(r.exitCode).toBe(0);
     expect(r.mode).toBe("review");
   });
+
+  it("skips review with exit 0 and a notice when the provider rejects billing/auth", async () => {
+    const configPath = await writeManifest(MANIFEST);
+    const audit = new InMemoryAuditStore();
+    const reviews: unknown[] = [];
+    const host: RepoHost = {
+      async getPullRequest() {
+        return {
+          number: 7,
+          title: "t",
+          body: "b",
+          state: "open",
+          draft: false,
+          headRefName: "feat/x",
+          headSha: "abc",
+          headRepoFullName: "acme/widget",
+          baseRefName: "main",
+        };
+      },
+      async getDiff() {
+        return "diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n";
+      },
+      async getFile() { return ""; },
+      async listPullRequestsForSha() { return []; },
+      async createBranch() {},
+      async putFile() {},
+      async createPullRequest() { return { number: 1, htmlUrl: "u" }; },
+      async postReview(_pr, review) { reviews.push(review); },
+      async createIssue() {},
+      async findMarkerComment() { return null; },
+      async updateComment() {},
+      async createComment() { return 1; },
+    };
+    const llm: LlmPort = {
+      async structured() {
+        throw Object.assign(
+          new Error("your subscription payment is past due. update your payment method: https://ollama.com/settings/billing"),
+          { status: 402 },
+        );
+      },
+    };
+    const ci: CiProvider = {
+      async getRun() { return { id: 1, name: "ci", conclusion: "success", headSha: "a", headBranch: "m", htmlUrl: "u" }; },
+      async getFailedLogs() { return ""; },
+    };
+    const lines: string[] = [];
+    const r = await run({
+      env: { GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "acme/widget", GH_TOKEN: "t" },
+      configPath,
+      overrides: { ...overrides({ llm, host, ci, audit }), payload: JSON.stringify({
+        pull_request: {
+          number: 7,
+          draft: false,
+          head: { ref: "feat/x", sha: "abc", repo: { full_name: "acme/widget" } },
+          base: { ref: "main", repo: { full_name: "acme/widget" } },
+        },
+        repository: { default_branch: "main", full_name: "acme/widget" },
+      }) },
+      stdout: (line) => lines.push(line),
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.mode).toBe("review");
+    expect(r.outcome).toBe("skipped");
+    expect(r.reason).toContain("subscription payment is past due");
+    expect(lines.some((l) => l.startsWith("::notice::skip:") && l.includes("llm-unavailable"))).toBe(true);
+    expect(reviews).toHaveLength(0);
+  });
+
+  it("keeps review fail-closed with exit 1 on model output errors", async () => {
+    const configPath = await writeManifest(MANIFEST);
+    const audit = new InMemoryAuditStore();
+    const reviews: unknown[] = [];
+    const host: RepoHost = {
+      async getPullRequest() {
+        return {
+          number: 7,
+          title: "t",
+          body: "b",
+          state: "open",
+          draft: false,
+          headRefName: "feat/x",
+          headSha: "abc",
+          headRepoFullName: "acme/widget",
+          baseRefName: "main",
+        };
+      },
+      async getDiff() {
+        return "diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n";
+      },
+      async getFile() { return ""; },
+      async listPullRequestsForSha() { return []; },
+      async createBranch() {},
+      async putFile() {},
+      async createPullRequest() { return { number: 1, htmlUrl: "u" }; },
+      async postReview(_pr, review) { reviews.push(review); },
+      async createIssue() {},
+      async findMarkerComment() { return null; },
+      async updateComment() {},
+      async createComment() { return 1; },
+    };
+    const llm: LlmPort = {
+      async structured() {
+        return { findings: "not-an-array", summary: "bad" } as never;
+      },
+    };
+    const ci: CiProvider = {
+      async getRun() { return { id: 1, name: "ci", conclusion: "success", headSha: "a", headBranch: "m", htmlUrl: "u" }; },
+      async getFailedLogs() { return ""; },
+    };
+    const r = await run({
+      env: { GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "acme/widget", GH_TOKEN: "t" },
+      configPath,
+      overrides: { ...overrides({ llm, host, ci, audit }), payload: JSON.stringify({
+        pull_request: {
+          number: 7,
+          draft: false,
+          head: { ref: "feat/x", sha: "abc", repo: { full_name: "acme/widget" } },
+          base: { ref: "main", repo: { full_name: "acme/widget" } },
+        },
+        repository: { default_branch: "main", full_name: "acme/widget" },
+      }) },
+      stdout: () => {},
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.outcome).toBe("fail-closed");
+    expect(reviews).toHaveLength(0);
+  });
 });
 
 describe("run — defaults fall-open only for absent manifests", () => {

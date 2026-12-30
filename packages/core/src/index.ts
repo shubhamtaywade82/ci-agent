@@ -1,4 +1,5 @@
 export * from "./types.js";
+export * from "./llm-errors.js";
 export * from "./manifest.js";
 export * from "./glob.js";
 export * from "./text.js";
