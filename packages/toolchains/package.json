@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@nemesis-oss/ci-agent-core": "^0.7.1",
-    "fast-xml-parser": "^5.0.0"
+    "fast-xml-parser": "^5.12.2"
   },
   "files": [
     "dist",
