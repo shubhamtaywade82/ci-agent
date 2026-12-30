@@ -3,6 +3,8 @@ import { renderInlineComment, renderReviewBody } from "../src/review-body.js";
 import { runReview, MARKER, parseLedger, partitionDiff, buildAnchors, filterReviewableFiles } from "../src/review.js";
 import type { CoverageReport } from "../src/review-coverage.js";
 import { buildAnchorLines } from "../src/diff.js";
+import { LlmUnavailableError } from "../src/llm-errors.js";
+import { VERIFICATION_RESULT_SCHEMA } from "../src/review-verify.js";
 import { FakeLlm, FakeRepoHost, InMemoryAudit, PR, SAMPLE_DIFF, testManifest } from "./fakes.js";
 
 function setup() {
@@ -146,6 +148,46 @@ describe("runReview", () => {
     llm.error = new Error("boom");
     await expect(runReview(PR, { host, llm, audit, manifest: testManifest() })).rejects.toThrow(/fail-closed/);
     expect(audit.eventsOf("llm-reject").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("skips benignly when the provider reports an auth or billing rejection", async () => {
+    const { host, audit, llm } = setup();
+    llm.error = new LlmUnavailableError("your subscription payment is past due", { kind: "billing", status: 402 });
+    const r = await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(r.posted).toBe(false);
+    expect(r.findings).toBe(0);
+    expect(r.skipReasons?.map((x) => x.code)).toEqual(["llm-unavailable"]);
+    expect(r.skipReasons?.[0]?.detail).toContain("subscription payment is past due");
+    expect(host.reviews).toHaveLength(0);
+    expect(host.markerComments.get(PR.number)).toBeUndefined();
+    expect(audit.eventsOf("task-skip").some((e) => e.outcome === "skipped")).toBe(true);
+    expect(audit.eventsOf("llm-reject").some((e) => e.outcome === "skipped")).toBe(true);
+  });
+
+  it("classifies a provider status error thrown by a port without the typed wrapper", async () => {
+    const { host, audit, llm } = setup();
+    llm.error = Object.assign(new Error("unauthorized"), { status: 401 });
+    const r = await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(r.posted).toBe(false);
+    expect(r.skipReasons?.map((x) => x.code)).toEqual(["llm-unavailable"]);
+    expect(host.reviews).toHaveLength(0);
+  });
+
+  it("skips benignly when the verifier call hits a provider availability rejection", async () => {
+    const { host, audit, llm } = setup();
+    const original = llm.structured.bind(llm);
+    llm.structured = async (input) => {
+      if (input.schema === VERIFICATION_RESULT_SCHEMA) {
+        throw Object.assign(new Error("your subscription payment is past due"), { status: 402 });
+      }
+      return original(input);
+    };
+    llm.queue.push(GOOD);
+    const r = await runReview(PR, { host, llm, audit, manifest: testManifest() });
+    expect(r.posted).toBe(false);
+    expect(r.skipReasons?.map((x) => x.code)).toEqual(["llm-unavailable"]);
+    expect(host.reviews).toHaveLength(0);
+    expect(host.markerComments.get(PR.number)).toBeUndefined();
   });
 
   it("skips cleanly when there are no reviewable chunks", async () => {

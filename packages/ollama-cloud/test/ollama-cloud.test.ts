@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { Ajv } from "ajv";
+import { LlmUnavailableError } from "@nemesis-oss/ci-agent-core";
 import { OllamaCloudLlm, parseJsonLoose } from "../src/index.js";
 
 const SCHEMA = {
@@ -205,6 +206,64 @@ describe("OllamaCloudLlm", () => {
         maxOutputTokens: 100,
       }),
     ).rejects.toThrow(/exceeds budget/);
+  });
+
+  it.each([
+    [401, "unauthorized", "auth"],
+    [402, "payment required", "billing"],
+    [403, "forbidden", "auth"],
+  ] as const)("classifies HTTP %i provider rejections as %s unavailable", async (status, message, kind) => {
+    const fakeFetch = vi.fn(async () =>
+      new Response(JSON.stringify({ error: message }), { status, headers: { "content-type": "application/json" } }),
+    );
+    const llm = new OllamaCloudLlm({
+      host: "https://ollama.example.invalid",
+      apiKey: "k",
+      model: "beam",
+      fetch: fakeFetch,
+    } as never);
+    await expect(
+      llm.structured({ schema: SCHEMA, system: "s", user: "u", maxInputTokens: 500 }),
+    ).rejects.toMatchObject({ name: "LlmUnavailableError", kind, status });
+  });
+
+  it("classifies a past-due subscription response as billing unavailable even without an auth status", async () => {
+    const fakeFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ error: "your subscription payment is past due. update your payment method: https://ollama.com/settings/billing" }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const llm = new OllamaCloudLlm({
+      host: "https://ollama.example.invalid",
+      apiKey: "k",
+      model: "beam",
+      fetch: fakeFetch,
+    } as never);
+    const err = await llm
+      .structured({ schema: SCHEMA, system: "s", user: "u", maxInputTokens: 500 })
+      .then(() => undefined)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LlmUnavailableError);
+    expect(err).toMatchObject({ kind: "billing" });
+  });
+
+  it("keeps non-auth provider rejections fail-closed as generic errors", async () => {
+    const fakeFetch = vi.fn(async () =>
+      new Response(JSON.stringify({ error: "bad request" }), { status: 400, headers: { "content-type": "application/json" } }),
+    );
+    const llm = new OllamaCloudLlm({
+      host: "https://ollama.example.invalid",
+      apiKey: "k",
+      model: "beam",
+      fetch: fakeFetch,
+    } as never);
+    const err = await llm
+      .structured({ schema: SCHEMA, system: "s", user: "u", maxInputTokens: 500 })
+      .then(() => undefined)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LlmUnavailableError);
   });
 
   it("redacts secrets before sending", async () => {

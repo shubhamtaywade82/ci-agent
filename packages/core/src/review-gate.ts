@@ -19,7 +19,8 @@ export type ReviewGateCode =
   | "no-checks"
   | "checks-pending"
   | "checks-failing"
-  | "already-reviewed";
+  | "already-reviewed"
+  | "llm-unavailable";
 
 export interface ReviewGateReason {
   readonly code: ReviewGateCode;
